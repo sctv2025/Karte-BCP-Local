@@ -33,6 +33,14 @@ JP_ERA_BASE = {"令": 2018, "平": 1988, "昭": 1925, "大": 1911, "明": 1867}
 HIRA_TO_KATA = str.maketrans(
     {chr(c): chr(c + 0x60) for c in range(0x3041, 0x3097)}
 )
+KARTE_FILENAME_RE = re.compile(r"^(\d{1,6})_(.+?)_(\d{8})(?:_(\d+))?$")
+FTS_BATCH_SIZE = 2000
+
+
+def format_pt_token(pt_num: str) -> str:
+    """ゼロ埋めIDと先頭ゼロなしIDを検索用トークン文字列へまとめる。"""
+    pt_unpadded = pt_num.lstrip("0") or pt_num
+    return f"{pt_num} {pt_unpadded}" if pt_unpadded != pt_num else pt_num
 
 
 def seireki_to_sryym(year: int, month: int) -> str:
@@ -50,36 +58,40 @@ def make_karte_doc_key(filename: str) -> str:
     """患者氏名を含まない決定論的な文書キーを生成する（URL・ログ非露出用）。"""
     h = hashlib.sha256(filename.encode("utf-8")).hexdigest()
     base = os.path.splitext(filename)[0]
-    m = re.match(r"^(\d{1,6})_(.+?)_(\d{8})(?:_(\d+))?$", base)
+    m = KARTE_FILENAME_RE.match(base)
     if m:
         ymd = m.group(3)
         seq = int(m.group(4)) if m.group(4) else 0
-        yyyy, mm, dd = int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8])
-        if 1900 <= yyyy <= 2100 and 1 <= mm <= 12 and 1 <= dd <= 31:
+        try:
+            datetime.date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
             return f"{ymd}_{seq}_{h[:8]}"
+        except ValueError:
+            pass
     return f"doc_{h[:12]}"
 
 
 def parse_karte_filename(filename: str, pt_num_hint: str = "") -> dict:
     """カルテ2号用紙ファイル名 '<6桁ID>_<氏名>_<YYYYMMDD>[_<連番>].pdf' を解析する。"""
     base = os.path.splitext(filename)[0]
-    m = re.match(r"^(\d{1,6})_(.+?)_(\d{8})(?:_(\d+))?$", base)
+    m = KARTE_FILENAME_RE.match(base)
     if m:
         pt_num = m.group(1).zfill(6)
         name_from_file = m.group(2).strip()
         ymd = m.group(3)
         seq = int(m.group(4)) if m.group(4) else 0
-        yyyy, mm, dd = int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8])
-        if 1900 <= yyyy <= 2100 and 1 <= mm <= 12 and 1 <= dd <= 31:
+        try:
+            d = datetime.date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
             return {
                 "pt_num": pt_num,
                 "name_from_file": name_from_file,
-                "visit_date": f"{yyyy:04d}-{mm:02d}-{dd:02d}",
-                "visit_sryym": seireki_to_sryym(yyyy, mm),
-                "visit_sort": yyyy * 100 + mm,
+                "visit_date": d.isoformat(),
+                "visit_sryym": seireki_to_sryym(d.year, d.month),
+                "visit_sort": d.year * 100 + d.month,
                 "seq": seq,
                 "doc_key": make_karte_doc_key(filename),
             }
+        except ValueError:
+            pass
     pt_num = pt_num_hint.zfill(6) if pt_num_hint and pt_num_hint.isdigit() else pt_num_hint
     return {
         "pt_num": pt_num,
@@ -149,7 +161,7 @@ def scan_month_dir(mdir: str) -> tuple:
     total_bytes = 0
     max_mtime = 0.0
     for entry in os.scandir(mdir):
-        if entry.is_file() and entry.name.lower().endswith(".pdf"):
+        if entry.is_file() and not entry.name.startswith(".") and entry.name.lower().endswith(".pdf"):
             st = entry.stat()
             file_meta[entry.name] = (st.st_size, st.st_mtime)
             total_bytes += st.st_size
@@ -439,12 +451,10 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
             if max_sort > acc["last_sryym_sort"]:
                 acc["last_sryym_sort"] = max_sort
         else:
-            pt_unpadded = pt_num.lstrip("0") or pt_num
             disp_name = (sample_name or "").strip() or f"ID:{pt_num}"
             name_search = " ".join(filter(None, [
                 normalize_for_search(disp_name, strip_spaces=True),
-                pt_num,
-                pt_unpadded,
+                format_pt_token(pt_num),
             ]))
             patients_map[pt_num] = {
                 "pt_num": pt_num,
@@ -526,7 +536,7 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
         """
     )
 
-    fts_rows = []
+    fts_batch = []
     for r in conn.execute(
         """
         SELECT rowid, pt_num, sryym, name_kanji, name_kana, name_search,
@@ -536,14 +546,13 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
     ):
         (rid, pt_num, sryym, name_kanji, name_kana, name_search,
          birth_raw, birth_iso, diag_text, rx_text, clin_text) = r
-        pt_unpadded = pt_num.lstrip("0") or pt_num
-        pt_token = f"{pt_num} {pt_unpadded}" if pt_unpadded != pt_num else pt_num
+        pt_token = format_pt_token(pt_num)
         name_norm = f"{normalize_for_search(name_kanji)} {normalize_for_search(name_kana)} {name_search}".strip()
         birth_spaced = normalize_for_search(birth_raw)
         birth_compact = normalize_for_search(birth_raw, strip_spaces=True)
         birth_num = birth_iso.replace("-", "") if birth_iso else ""
         birth_norm = " ".join(filter(None, [birth_spaced, birth_compact, birth_iso, birth_num]))
-        fts_rows.append((
+        fts_batch.append((
             rid,
             pt_token,
             sryym.lower(),
@@ -553,16 +562,28 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
             normalize_for_search(rx_text),
             normalize_for_search(clin_text),
         ))
+        if len(fts_batch) >= FTS_BATCH_SIZE:
+            conn.executemany(
+                """
+                INSERT INTO receipts_fts (
+                    rowid, pt_num, sryym, name_norm, birth_norm,
+                    diagnoses_norm, prescriptions_norm, clinical_norm
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                fts_batch,
+            )
+            fts_batch.clear()
 
-    conn.executemany(
-        """
-        INSERT INTO receipts_fts (
-            rowid, pt_num, sryym, name_norm, birth_norm,
-            diagnoses_norm, prescriptions_norm, clinical_norm
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        fts_rows,
-    )
+    if fts_batch:
+        conn.executemany(
+            """
+            INSERT INTO receipts_fts (
+                rowid, pt_num, sryym, name_norm, birth_norm,
+                diagnoses_norm, prescriptions_norm, clinical_norm
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            fts_batch,
+        )
 
     # カルテ2号用紙 FTS5 トライグラムテーブルを再生成 (karte2_docs.rowid と 1:1 対応)
     conn.execute("DROP TABLE IF EXISTS karte2_fts")
@@ -579,7 +600,7 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
         """
     )
 
-    k_fts_rows = []
+    k_fts_batch = []
     for r in conn.execute(
         """
         SELECT rowid, pt_num, visit_date, visit_sryym, name_from_file, body_text
@@ -587,8 +608,7 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
         """
     ):
         rid, pt_num, v_date, v_sryym, name_from_file, body_text = r
-        pt_unpadded = pt_num.lstrip("0") or pt_num
-        pt_token = f"{pt_num} {pt_unpadded}" if pt_unpadded != pt_num else pt_num
+        pt_token = format_pt_token(pt_num)
         p_acc = patients_map.get(pt_num)
         if p_acc is not None:
             name_norm = " ".join(filter(None, [
@@ -601,7 +621,7 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
             name_norm = normalize_for_search(name_from_file)
         v_date_compact = v_date.replace("-", "") if v_date else ""
         date_token = " ".join(filter(None, [v_date, v_date_compact]))
-        k_fts_rows.append((
+        k_fts_batch.append((
             rid,
             pt_token,
             date_token,
@@ -609,15 +629,26 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
             name_norm,
             normalize_for_search(body_text),
         ))
+        if len(k_fts_batch) >= FTS_BATCH_SIZE:
+            conn.executemany(
+                """
+                INSERT INTO karte2_fts (
+                    rowid, pt_num, visit_date, visit_sryym, name_norm, body_norm
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                k_fts_batch,
+            )
+            k_fts_batch.clear()
 
-    conn.executemany(
-        """
-        INSERT INTO karte2_fts (
-            rowid, pt_num, visit_date, visit_sryym, name_norm, body_norm
-        ) VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        k_fts_rows,
-    )
+    if k_fts_batch:
+        conn.executemany(
+            """
+            INSERT INTO karte2_fts (
+                rowid, pt_num, visit_date, visit_sryym, name_norm, body_norm
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            k_fts_batch,
+        )
 
     now_iso = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     total_files = conn.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
@@ -653,19 +684,17 @@ def build_index(out_root: str, db_path: str, rebuild: bool = False, workers: int
     if not months:
         raise RuntimeError(f"No month folders (R*.*) found under {out_root}")
 
-    if rebuild and os.path.exists(db_path):
-        for ext in ("", "-wal", "-shm"):
-            p = db_path + ext
-            if os.path.exists(p):
-                os.remove(p)
-
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30.0)
     init_schema(conn)
 
-    existing_months = {
-        row[0]: (row[1], row[2], row[3])
-        for row in conn.execute("SELECT sryym, file_count, total_bytes, max_mtime FROM month_stats")
-    }
+    if rebuild:
+        existing_months = {}
+        existing_karte = {}
+    else:
+        existing_months = {
+            row[0]: (row[1], row[2], row[3])
+            for row in conn.execute("SELECT sryym, file_count, total_bytes, max_mtime FROM month_stats")
+        }
 
     disk_scans = {}
     to_extract = []
@@ -681,10 +710,13 @@ def build_index(out_root: str, db_path: str, rebuild: bool = False, workers: int
 
     # カルテ2号用紙の差分検出
     disk_karte = scan_karte2_dir(karte_root)
-    existing_karte = {
-        (row[0], row[1]): (row[2], row[3])
-        for row in conn.execute("SELECT pt_num, doc_key, bytes, mtime FROM karte2_docs")
-    }
+    if rebuild:
+        existing_karte = {}
+    else:
+        existing_karte = {
+            (row[0], row[1]): (row[2], row[3])
+            for row in conn.execute("SELECT pt_num, doc_key, bytes, mtime FROM karte2_docs")
+        }
     karte_to_remove = [k for k in existing_karte if k not in disk_karte]
     karte_to_extract = []
     for k, meta in disk_karte.items():
@@ -742,6 +774,11 @@ def build_index(out_root: str, db_path: str, rebuild: bool = False, workers: int
     non_tenken = []
 
     with conn:
+        if rebuild:
+            conn.execute("DELETE FROM receipts")
+            conn.execute("DELETE FROM month_stats")
+            conn.execute("DELETE FROM karte2_docs")
+
         for rm in removed_months:
             conn.execute("DELETE FROM receipts WHERE sryym = ?", (rm,))
             conn.execute("DELETE FROM month_stats WHERE sryym = ?", (rm,))
@@ -784,12 +821,10 @@ def build_index(out_root: str, db_path: str, rebuild: bool = False, workers: int
                 if tenken:
                     tenken_cnt += 1
 
-                pt_unpadded = pt_num.lstrip("0") or pt_num
                 name_search = " ".join(filter(None, [
                     normalize_for_search(name_kanji, strip_spaces=True),
                     normalize_for_search(name_kana, strip_spaces=True),
-                    pt_num,
-                    pt_unpadded,
+                    format_pt_token(pt_num),
                     birth_iso,
                 ]))
                 f_size, f_mtime = fmeta.get(fn, (0, 0.0))

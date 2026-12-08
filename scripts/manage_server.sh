@@ -147,7 +147,7 @@ stop_server() {
   local pid port_pid stray_pids all_pids p
   pid="$(read_pid)"
   port_pid="$(get_port_pid)"
-  stray_pids="$(pgrep -f "$SERVER_SCRIPT" || true)"
+  stray_pids="$(pgrep -f "python.*$SERVER_SCRIPT" || true)"
   all_pids="$(printf "%s\n%s\n%s\n" "$pid" "$port_pid" "$stray_pids" | awk 'NF && !seen[$0]++')"
 
   for p in $all_pids; do
@@ -273,14 +273,11 @@ EOF
   launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
   launchctl kickstart -k "gui/$(id -u)/$LABEL" 2>/dev/null || true
 
-  for _ in {1..20}; do
-    if lsof -iTCP:"$PORT" -sTCP:LISTEN -P -n >/dev/null 2>&1; then
-      echo "Installed and started LaunchAgent: $LABEL"
-      print_urls
-      return 0
-    fi
-    sleep 0.25
-  done
+  if wait_for_port ""; then
+    echo "Installed and started LaunchAgent: $LABEL"
+    print_urls
+    return 0
+  fi
   echo "LaunchAgent installed, waiting for port $PORT timed out. Check $LOG_FILE" >&2
   return 1
 }
@@ -364,7 +361,8 @@ case "${1:-status}" in
   restart)
     if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
       launchctl kickstart -k "gui/$(id -u)/$LABEL"
-      sleep 1
+      sleep 0.3
+      wait_for_port "" || true
       status_server
     else
       stop_server

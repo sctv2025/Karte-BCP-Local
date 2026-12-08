@@ -52,7 +52,7 @@ done
 if [[ "$DEST" == /Volumes/* ]]; then
   VOL_NAME="$(echo "$DEST" | awk -F/ '{print $3}')"
   VOL_ROOT="/Volumes/$VOL_NAME"
-  if ! mount | grep -q "on $VOL_ROOT "; then
+  if ! mount | grep -Fq " on $VOL_ROOT ("; then
     echo "ERROR: Target volume '$VOL_ROOT' is NOT mounted! Aborting to prevent writing to local disk." >&2
     echo "Mounted volumes:" >&2
     mount | grep "/Volumes/" >&2 || true
@@ -76,7 +76,12 @@ if [[ -z "$DRY_RUN" ]]; then
 fi
 
 echo "Syncing Karte-BCP-Local -> $DEST ${DRY_RUN:+(DRY RUN)}"
-rsync -rlptDh --modify-window=2 --stats $PROGRESS_FLAG $DRY_RUN $DELETE_FLAG \
+RSYNC_OPTS=(-rlptDh --modify-window=2 --stats)
+[[ -n "$PROGRESS_FLAG" ]] && RSYNC_OPTS+=("$PROGRESS_FLAG")
+[[ -n "$DRY_RUN" ]] && RSYNC_OPTS+=("$DRY_RUN")
+[[ -n "$DELETE_FLAG" ]] && RSYNC_OPTS+=("$DELETE_FLAG")
+
+rsync "${RSYNC_OPTS[@]}" \
   --exclude '.git/' \
   --exclude 'logs/' \
   --exclude '.env*' \
@@ -103,7 +108,7 @@ months = [
 pdf_count = 0
 for m in months:
     mdir = os.path.join(dest, m)
-    pdf_count += sum(1 for f in os.listdir(mdir) if f.lower().endswith(".pdf"))
+    pdf_count += sum(1 for f in os.listdir(mdir) if not f.startswith(".") and f.lower().endswith(".pdf"))
 db_path = os.path.join(dest, "bcp_search_index.db")
 db_size = os.path.getsize(db_path) if os.path.isfile(db_path) else 0
 karte_dir = os.path.join(dest, "karte2")
@@ -111,13 +116,13 @@ karte_pts = 0
 karte_pdfs = 0
 if os.path.isdir(karte_dir):
     for e1 in os.scandir(karte_dir):
-        if not e1.is_dir():
+        if not e1.is_dir() or e1.name.startswith("."):
             continue
         for e2 in os.scandir(e1.path):
-            if not e2.is_dir():
+            if not e2.is_dir() or e2.name.startswith("."):
                 continue
             for e3 in os.scandir(e2.path):
-                if not e3.is_dir():
+                if not e3.is_dir() or e3.name.startswith("."):
                     continue
                 karte_pts += 1
                 karte_pdfs += sum(1 for f in os.scandir(e3.path) if f.is_file() and f.name.lower().endswith(".pdf") and not f.name.startswith("."))

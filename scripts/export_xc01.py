@@ -427,10 +427,12 @@ def save_manifest(manifest_path: str, manifest_rows: list):
         "seq", "list_page", "row_num", "pt_num", "is_continuation",
         "sryym", "title", "form_id", "filename", "pdf_pages_so_far", "bytes"
     ]
-    with open(manifest_path, "w", encoding="utf-8", newline="") as f:
+    tmp_path = f"{manifest_path}.{os.getpid()}.tmp"
+    with open(tmp_path, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(manifest_rows)
+    os.replace(tmp_path, manifest_path)
 
 
 def export_all(out_root: str, batch_size: int = 15, expected_sryym: str = ""):
@@ -460,9 +462,10 @@ def export_all(out_root: str, batch_size: int = 15, expected_sryym: str = ""):
 
     done_row_nums = set()
     first_row_num = int(first_row["rowNum"])
-    if first_row_num > 1:
-        if not detected_sryym:
-            raise RuntimeError("Cannot resume from row > 1 without sryym")
+    if first_row_num > 1 and not detected_sryym:
+        raise RuntimeError("Cannot resume from row > 1 without sryym")
+
+    if detected_sryym:
         manifest_path = os.path.join(out_root, f"{detected_sryym}_manifest.csv")
         if os.path.exists(manifest_path):
             with open(manifest_path, "r", encoding="utf-8", newline="") as f:
@@ -480,8 +483,13 @@ def export_all(out_root: str, batch_size: int = 15, expected_sryym: str = ""):
                 current_title = last_r.get("title", "")
                 current_pt_num = last_r.get("pt_num", "")
                 current_sryym = last_r.get("sryym", detected_sryym)
+                page_no = (first_row_num - 1) // 100 + 1
+                print(
+                    f"[Resume] Starting from row {first_row_num} (Page {page_no}), "
+                    f"loaded {global_seq} prior rows ({len(seen_files)} patient PDFs)."
+                )
+    if first_row_num > 1:
         page_no = (first_row_num - 1) // 100 + 1
-        print(f"[Resume] Starting from row {first_row_num} (Page {page_no}), loaded {global_seq} prior rows ({len(seen_files)} patient PDFs).")
 
     start_time = time.time()
 
@@ -490,7 +498,7 @@ def export_all(out_root: str, batch_size: int = 15, expected_sryym: str = ""):
         rows = table["rows"]
         total_slots = table["totalSlots"]
         n_rows = len(rows)
-        print(f"[Page {page_no}] nonEmptyRows={n_rows}, totalSlots={total_slots}, firstRow={rows[0]['rowNum']}:{rows[0]['ptNum']}")
+        print(f"[Page {page_no}] nonEmptyRows={n_rows}, totalSlots={total_slots}, firstRowNum={rows[0]['rowNum']}")
 
         # すでにマニフェスト記録済みの先頭行をスキップして開始位置を決める
         start_idx = 1
@@ -533,8 +541,10 @@ def export_all(out_root: str, batch_size: int = 15, expected_sryym: str = ""):
                     raise RuntimeError(f"Decoded bytes not PDF at row={item['rowNum']}")
 
                 if out_path not in seen_files:
-                    with open(out_path, "wb") as f:
+                    tmp_pdf = f"{out_path}.{os.getpid()}.tmp"
+                    with open(tmp_pdf, "wb") as f:
                         f.write(pdf_bytes)
+                    os.replace(tmp_pdf, out_path)
                     seen_files.add(out_path)
                     page_in_pdf = 1
                 else:
@@ -609,7 +619,7 @@ def export_all(out_root: str, batch_size: int = 15, expected_sryym: str = ""):
     print(f"  Unique patients : {len(seen_files)}")
     print(f"  PDF file count  : {summary['fileCount']}")
     print(f"  PDF total pages : {summary['totalPages']}")
-    print(f"  Multi-page PDFs : {len(summary['multiPageFiles'])} -> {summary['multiPageFiles'][:10]}")
+    print(f"  Multi-page PDFs : {len(summary['multiPageFiles'])}")
     print(f"  Manifest CSV    : {manifest_path}")
     print("=" * 60)
 

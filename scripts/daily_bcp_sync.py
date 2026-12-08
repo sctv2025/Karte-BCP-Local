@@ -194,7 +194,10 @@ def acquire_lock() -> bool:
             except OSError:
                 pass
         shutil.rmtree(LOCK_DIR, ignore_errors=True)
-        LOCK_DIR.mkdir()
+        try:
+            LOCK_DIR.mkdir()
+        except FileExistsError:
+            return False
     (LOCK_DIR / "pid").write_text(str(os.getpid()), encoding="utf-8")
     return True
 
@@ -229,13 +232,13 @@ def count_karte2_pdfs(root: Path) -> Optional[int]:
     count = 0
     try:
         for e1 in os.scandir(root):
-            if not e1.is_dir():
+            if not e1.is_dir() or e1.name.startswith("."):
                 continue
             for e2 in os.scandir(e1.path):
-                if not e2.is_dir():
+                if not e2.is_dir() or e2.name.startswith("."):
                     continue
                 for e3 in os.scandir(e2.path):
-                    if not e3.is_dir():
+                    if not e3.is_dir() or e3.name.startswith("."):
                         continue
                     for f in os.scandir(e3.path):
                         if f.is_file() and f.name.lower().endswith(".pdf") and not f.name.startswith("."):
@@ -271,29 +274,42 @@ def check_mount_readable(path: Path) -> bool:
         return False
 
 
+def volume_root_for(dest_path: str) -> Optional[Path]:
+    parts = Path(dest_path).parts
+    if len(parts) >= 3 and parts[0] == "/" and parts[1] == "Volumes":
+        return Path("/Volumes") / parts[2]
+    return None
+
+
 def wait_for_volumes(timeout_sec: int) -> None:
     if timeout_sec <= 0:
         return
-    nas_vol = Path("/Volumes/Backup")
-    hdd_vol = Path("/Volumes/篠永安秀")
+    targets: List[Path] = [KARTE_SRC]
+    for dest in (NAS_DEST, HDD_DEST):
+        v_root = volume_root_for(dest)
+        if v_root and v_root not in targets:
+            targets.append(v_root)
     deadline = time.time() + timeout_sec
     while time.time() < deadline:
-        if check_mount_readable(KARTE_SRC) and nas_vol.is_dir() and hdd_vol.is_dir():
+        if all(check_mount_readable(t) for t in targets):
             return
         time.sleep(5)
 
 
 def run_cmd_capture(cmd: List[str], timeout_sec: int = 1800) -> Tuple[int, str]:
-    proc = subprocess.run(
-        cmd,
-        cwd=str(REPO_DIR),
-        capture_output=True,
-        text=True,
-        timeout=timeout_sec,
-        check=False,
-    )
-    combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part).strip()
-    return proc.returncode, combined
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(REPO_DIR),
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+        combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part).strip()
+        return proc.returncode, combined
+    except subprocess.TimeoutExpired:
+        return 124, f"ERROR: Command timed out after {timeout_sec}s"
 
 
 def filter_safe_summary_lines(output: str, patterns: Tuple[str, ...]) -> List[str]:
@@ -368,16 +384,18 @@ def build_mail_content(
         f"- 差分取りこぼし照合       : {'OK' if step_results['verify_ok'] else 'NG'} "
         f"(NAS原本={step_results['src_pdfs']}件 / ローカル={step_results['local_pdfs']}件 / "
         f"DB={step_results['db_karte_docs']}件 / 抽出エラー={step_results['extract_errors']}件 / レセプト={step_results['db_receipts']}件)",
-        f"- NAS同期 (/Volumes/Backup) : {'OK' if step_results['nas_ok'] else 'NG'} ({step_results['nas_detail']})",
-        f"- HDD同期 (/Volumes/篠永安秀): {'OK' if step_results['hdd_ok'] else 'NG'} ({step_results['hdd_detail']})",
+        f"- NAS同期 ({NAS_DEST}) : {'OK' if step_results['nas_ok'] else 'NG'} ({step_results['nas_detail']})",
+        f"- HDD同期 ({HDD_DEST}) : {'OK' if step_results['hdd_ok'] else 'NG'} ({step_results['hdd_detail']})",
         f"- 検索サーバ (:{SERVER_PORT})        : {'OK' if step_results['server_ok'] else 'NG'} ({step_results['server_detail']})",
     ]
 
     if not overall_ok:
+        nas_vol = volume_root_for(NAS_DEST) or Path(NAS_DEST)
+        hdd_vol = volume_root_for(HDD_DEST) or Path(HDD_DEST)
         lines.extend([
             "",
             "【3. 推奨される復旧アクション】",
-            "1) iMac (SCTV005) で /Volumes/ファイル・/Volumes/Backup・/Volumes/篠永安秀 がマウントされているか確認してください。",
+            f"1) ホスト ({host}) で {KARTE_SRC}・{nas_vol}・{hdd_vol} がマウントされているか確認してください。",
             "2) 検索サーバ停止時は `./scripts/manage_server.sh restart` を実行してください。",
             "3) 再同期を実行してください: `/bin/bash scripts/daily_bcp_sync.sh --force`",
         ])
@@ -446,7 +464,7 @@ def main() -> int:
             ),
         )
         extract_errors = 0
-        m_err = re.search(r"errors=(\d+)", out_sync)
+        m_err = re.search(r"->\s*Karte2 extracted:.*errors=(\d+)", out_sync)
         if m_err:
             extract_errors = int(m_err.group(1))
         karte2_sync_ok = (rc_sync == 0) and (extract_errors == 0)
@@ -460,6 +478,8 @@ def main() -> int:
             src_pdfs is not None
             and local_pdfs is not None
             and db_karte_docs is not None
+            and db_receipts is not None
+            and db_receipts > 0
             and local_pdfs >= src_pdfs
             and db_karte_docs == local_pdfs
             and extract_errors == 0

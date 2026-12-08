@@ -105,47 +105,47 @@ def main():
 
     # 3パターンの患者をローカルメモリ内のみで選定（ID・氏名等は一切標準出力に出さない）
     samples = []
+    try:
+        row_both = conn.execute(
+            """
+            SELECT p.pt_num, k.doc_key, k.visit_date, k.page_count, k.body_text
+            FROM patients p
+            JOIN karte2_docs k ON k.pt_num = p.pt_num
+            WHERE p.has_receipt = 1 AND p.karte_count > 0 AND length(k.body_text) > 100
+            ORDER BY k.visit_date DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if row_both:
+            samples.append(("both_receipt_and_karte2", dict(row_both)))
 
-    row_both = conn.execute(
-        """
-        SELECT p.pt_num, k.doc_key, k.visit_date, k.page_count, k.body_text
-        FROM patients p
-        JOIN karte2_docs k ON k.pt_num = p.pt_num
-        WHERE p.has_receipt = 1 AND p.karte_count > 0 AND length(k.body_text) > 100
-        ORDER BY k.visit_date DESC
-        LIMIT 1
-        """
-    ).fetchone()
-    if row_both:
-        samples.append(("both_receipt_and_karte2", dict(row_both)))
+        row_k2only = conn.execute(
+            """
+            SELECT p.pt_num, k.doc_key, k.visit_date, k.page_count, k.body_text
+            FROM patients p
+            JOIN karte2_docs k ON k.pt_num = p.pt_num
+            WHERE p.has_receipt = 0 AND p.karte_count > 0 AND length(k.body_text) > 50
+            ORDER BY k.visit_date DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if row_k2only:
+            samples.append(("karte2_only_patient", dict(row_k2only)))
 
-    row_k2only = conn.execute(
-        """
-        SELECT p.pt_num, k.doc_key, k.visit_date, k.page_count, k.body_text
-        FROM patients p
-        JOIN karte2_docs k ON k.pt_num = p.pt_num
-        WHERE p.has_receipt = 0 AND p.karte_count > 0 AND length(k.body_text) > 50
-        ORDER BY k.visit_date DESC
-        LIMIT 1
-        """
-    ).fetchone()
-    if row_k2only:
-        samples.append(("karte2_only_patient", dict(row_k2only)))
-
-    row_multi = conn.execute(
-        """
-        SELECT p.pt_num, k.doc_key, k.visit_date, k.page_count, k.body_text
-        FROM patients p
-        JOIN karte2_docs k ON k.pt_num = p.pt_num
-        WHERE k.page_count > 1 AND length(k.body_text) > 200
-        ORDER BY k.page_count DESC, k.visit_date DESC
-        LIMIT 1
-        """
-    ).fetchone()
-    if row_multi:
-        samples.append(("multi_page_karte2", dict(row_multi)))
-
-    conn.close()
+        row_multi = conn.execute(
+            """
+            SELECT p.pt_num, k.doc_key, k.visit_date, k.page_count, k.body_text
+            FROM patients p
+            JOIN karte2_docs k ON k.pt_num = p.pt_num
+            WHERE k.page_count > 1 AND length(k.body_text) > 200
+            ORDER BY k.page_count DESC, k.visit_date DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if row_multi:
+            samples.append(("multi_page_karte2", dict(row_multi)))
+    finally:
+        conn.close()
 
     if len(samples) < 3:
         print(json.dumps({
@@ -160,7 +160,17 @@ def main():
     for label, rec in samples:
         pt_num = rec["pt_num"]
         doc_key = rec["doc_key"]
-        api_data = fetch_local_json(f"{args.server}/api/patient/{pt_num}")
+        try:
+            api_data = fetch_local_json(f"{args.server}/api/patient/{pt_num}")
+        except Exception as exc:
+            print(json.dumps({
+                "model": args.model,
+                "overall_pass": False,
+                "failed_pattern": label,
+                "error": f"API fetch failed: {type(exc).__name__}",
+            }, ensure_ascii=False))
+            sys.exit(1)
+
         k_match = next((x for x in api_data.get("karte2", []) if x.get("doc_key") == doc_key), None)
         api_ok = bool(
             api_data.get("patient", {}).get("pt_num") == pt_num
@@ -176,7 +186,7 @@ def main():
 
 メタ情報:
 - API返却上の患者番号とDB患者番号の一致: {api_data.get("patient", {}).get("pt_num") == pt_num}
-- 期待患者番号（下2桁のみ参考・全文にはフルIDがあるか確認）: {pt_num}
+- 期待患者番号（フルID。出力には絶対に含めないこと）: {pt_num}
 - ファイル名由来の診療日: {rec["visit_date"]}
 - 抽出ページ数: {rec["page_count"]}
 
@@ -195,8 +205,17 @@ def main():
 {(rec["body_text"] or "")[:3500]}
 --- 終了 ---
 """
-        raw_resp = call_local_ollama(args.model, prompt)
-        parsed = parse_json_object(raw_resp)
+        try:
+            raw_resp = call_local_ollama(args.model, prompt)
+            parsed = parse_json_object(raw_resp)
+        except Exception as exc:
+            print(json.dumps({
+                "model": args.model,
+                "overall_pass": False,
+                "failed_pattern": label,
+                "error": f"Local LLM audit failed: {type(exc).__name__}",
+            }, ensure_ascii=False))
+            sys.exit(1)
         safe = sanitize_eval(parsed)
         safe["pattern"] = label
         safe["page_count"] = int(rec["page_count"])

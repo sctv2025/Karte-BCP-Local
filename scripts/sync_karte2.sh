@@ -66,7 +66,10 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     exit 0
   fi
   rm -rf "$LOCK_DIR"
-  mkdir "$LOCK_DIR"
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] Lock acquired concurrently by another process. Skipping."
+    exit 0
+  fi
 fi
 echo "$$" > "$LOCK_DIR/pid"
 trap 'rm -rf "$LOCK_DIR"' EXIT
@@ -75,7 +78,7 @@ trap 'rm -rf "$LOCK_DIR"' EXIT
 if [[ "$SRC" == /Volumes/* ]]; then
   VOL_NAME="$(echo "$SRC" | awk -F/ '{print $3}')"
   VOL_ROOT="/Volumes/$VOL_NAME"
-  if ! mount | grep -q "on $VOL_ROOT "; then
+  if ! mount | grep -Fq " on $VOL_ROOT ("; then
     if [[ "$QUIET_IF_UNMOUNTED" -eq 1 ]]; then
       echo "[$(date '+%Y-%m-%d %H:%M:%S')] Source volume '$VOL_ROOT' is not mounted. Skipped karte2 sync."
       exit 0
@@ -110,7 +113,11 @@ fi
 
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] Syncing Karte2 PDFs -> $DEST ${DRY_RUN:+(DRY RUN)}"
 # PII（患者氏名を含むファイル名・パス）を標準出力へ露出させないため -v は付けず --stats のみ使用
-rsync -rlptDh --modify-window=2 --stats $PROGRESS_FLAG $DRY_RUN \
+RSYNC_OPTS=(-rlptDh --modify-window=2 --stats)
+[[ -n "$PROGRESS_FLAG" ]] && RSYNC_OPTS+=("$PROGRESS_FLAG")
+[[ -n "$DRY_RUN" ]] && RSYNC_OPTS+=("$DRY_RUN")
+
+rsync "${RSYNC_OPTS[@]}" \
   --exclude '.DS_Store' \
   --exclude '._*' \
   "$SRC/" "$DEST/"
@@ -125,13 +132,13 @@ pdf_count = 0
 total_bytes = 0
 
 for e1 in os.scandir(dest):
-    if not e1.is_dir():
+    if not e1.is_dir() or e1.name.startswith("."):
         continue
     for e2 in os.scandir(e1.path):
-        if not e2.is_dir():
+        if not e2.is_dir() or e2.name.startswith("."):
             continue
         for e3 in os.scandir(e2.path):
-            if not e3.is_dir():
+            if not e3.is_dir() or e3.name.startswith("."):
                 continue
             patient_dirs += 1
             for f in os.scandir(e3.path):

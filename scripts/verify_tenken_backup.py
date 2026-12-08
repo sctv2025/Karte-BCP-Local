@@ -18,6 +18,10 @@ import subprocess
 import sys
 
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
 from export_xc01 import REPO_ROOT as DEFAULT_OUT_ROOT, ensure_pdf_tool
 
 
@@ -52,6 +56,7 @@ def verify_months(out_root: str, months: list) -> int:
 
     tot_files = 0
     tot_pages = 0
+    tot_manifest = 0
     tot_multi = 0
     tot_tenken = 0
     tot_zero = 0
@@ -81,6 +86,7 @@ def verify_months(out_root: str, months: list) -> int:
 
         tot_files += fc
         tot_pages += tp
+        tot_manifest += manifest_rows
         tot_multi += mc
         tot_tenken += tc
         tot_zero += zc
@@ -89,12 +95,12 @@ def verify_months(out_root: str, months: list) -> int:
         status = "OK" if ok else "NG"
         if not ok:
             failures.append(
-                f"{m}: pages={tp} vs manifest={manifest_rows}, tenken={tc}/{fc}, nonTenken={info['nonTenkenFiles'][:5]}"
+                f"{m}: pages={tp} vs manifest={manifest_rows}, tenken={tc}/{fc}, nonTenkenCount={len(info['nonTenkenFiles'])}"
             )
         print(f"{m:6s} | files={fc:4d} | pages={tp:4d} | manifest={manifest_rows:4d} | multi={mc:4d} | 点検用={tc:4d}/{fc:<4d} | ０×={zc:4d} | {status}")
 
     print("-" * 86)
-    print(f"{'TOTAL':6s} | files={tot_files:4d} | pages={tot_pages:4d} | manifest={tot_pages:4d} | multi={tot_multi:4d} | 点検用={tot_tenken:4d}/{tot_files:<4d} | ０×={tot_zero:4d}")
+    print(f"{'TOTAL':6s} | files={tot_files:4d} | pages={tot_pages:4d} | manifest={tot_manifest:4d} | multi={tot_multi:4d} | 点検用={tot_tenken:4d}/{tot_files:<4d} | ０×={tot_zero:4d}")
 
     queue_empty, queue_out = check_print_queue()
     if not queue_empty:

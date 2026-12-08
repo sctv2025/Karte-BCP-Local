@@ -10,13 +10,14 @@ WebORCA BCP 院内LAN情報検索・レセプトPDF閲覧 Webサーバ
 """
 
 import argparse
-import html
 import ipaddress
 import json
 import os
 import re
+import signal
 import socket
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -92,7 +93,21 @@ def is_ip_in(ip_str: str, networks: list) -> bool:
         return False
 
 
+_LAN_URLS_CACHE = {"ts": 0.0, "port": None, "urls": []}
+_LAN_URLS_LOCK = threading.Lock()
+_LAN_URLS_TTL_SEC = 60.0
+
+
 def get_lan_urls(port: int) -> list:
+    now = time.monotonic()
+    with _LAN_URLS_LOCK:
+        if (
+            _LAN_URLS_CACHE["port"] == port
+            and (now - _LAN_URLS_CACHE["ts"]) < _LAN_URLS_TTL_SEC
+            and _LAN_URLS_CACHE["urls"]
+        ):
+            return list(_LAN_URLS_CACHE["urls"])
+
     urls = []
     try:
         local_host = socket.gethostname()
@@ -102,7 +117,6 @@ def get_lan_urls(port: int) -> list:
     except Exception:
         pass
     try:
-        import subprocess
         out = subprocess.check_output(["ifconfig"], text=True)
         for line in out.splitlines():
             m = re.match(r"^\s*inet\s+(\d+\.\d+\.\d+\.\d+)\s+", line)
@@ -112,6 +126,11 @@ def get_lan_urls(port: int) -> list:
                     urls.append(f"http://{ip}:{port}/")
     except Exception:
         pass
+
+    with _LAN_URLS_LOCK:
+        _LAN_URLS_CACHE["ts"] = now
+        _LAN_URLS_CACHE["port"] = port
+        _LAN_URLS_CACHE["urls"] = list(urls)
     return urls
 
 
@@ -151,7 +170,7 @@ class BCPState:
     def get_conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
         if conn is None:
-            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA query_only = ON")
             conn.execute("PRAGMA temp_store = MEMORY")
@@ -355,12 +374,16 @@ class BCPState:
 
             for v in variants:
                 if cols:
-                    sql, params = self._build_token_query(v, cols, month)
+                    sql, params = self._build_fts_or_like_query(
+                        "receipts_fts", "receipts", "sryym, d.sryym_sort", "sryym", v, cols, month
+                    )
                     for row in conn.execute(sql, params):
                         pt, sryym, s_sort = row[0], row[1], row[2]
                         cur_map.setdefault(pt, set()).add((s_sort, sryym))
                 if k_cols:
-                    k_sql, k_params = self._build_karte_token_query(v, k_cols, month)
+                    k_sql, k_params = self._build_fts_or_like_query(
+                        "karte2_fts", "karte2_docs", "visit_sryym, d.visit_sort", "visit_sryym", v, k_cols, month
+                    )
                     for row in conn.execute(k_sql, k_params):
                         pt, sryym, s_sort = row[0], row[1], row[2]
                         cur_map.setdefault(pt, set()).add((s_sort, sryym))
@@ -386,11 +409,7 @@ class BCPState:
             }
 
         all_pts = list(pt_hits.keys())
-        placeholders = ",".join("?" for _ in all_pts)
-        p_rows = conn.execute(
-            f"SELECT * FROM patients WHERE pt_num IN ({placeholders})",
-            all_pts,
-        ).fetchall()
+        p_rows = self._fetch_patients_by_ids(conn, all_pts)
 
         # ソート: 患者番号完全一致を最優先、次いで直近ヒット月・最終受診月順
         def sort_key(pr):
@@ -482,16 +501,38 @@ class BCPState:
                     return prefix + s_line[:110]
         return ""
 
-    def _build_token_query(self, tok: str, cols: list, month: str) -> tuple:
-        month_clause = " AND r.sryym = ?" if month else ""
+    def _fetch_patients_by_ids(self, conn: sqlite3.Connection, pt_nums: list, chunk_size: int = 500) -> list:
+        rows = []
+        for i in range(0, len(pt_nums), chunk_size):
+            chunk = pt_nums[i:i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            rows.extend(
+                conn.execute(
+                    f"SELECT * FROM patients WHERE pt_num IN ({placeholders})",
+                    chunk,
+                ).fetchall()
+            )
+        return rows
+
+    def _build_fts_or_like_query(
+        self,
+        fts_table: str,
+        doc_table: str,
+        month_select: str,
+        month_col: str,
+        tok: str,
+        cols: list,
+        month: str,
+    ) -> tuple:
+        month_clause = f" AND d.{month_col} = ?" if month else ""
         if len(tok) >= 3:
             col_expr = " ".join(cols)
             fts_q = f'{{{col_expr}}} : "{tok.replace(chr(34), chr(34)*2)}"'
             sql = (
-                "SELECT r.pt_num, r.sryym, r.sryym_sort "
-                "FROM receipts_fts f "
-                "JOIN receipts r ON r.rowid = f.rowid "
-                f"WHERE receipts_fts MATCH ?{month_clause}"
+                f"SELECT d.pt_num, d.{month_select} "
+                f"FROM {fts_table} f "
+                f"JOIN {doc_table} d ON d.rowid = f.rowid "
+                f"WHERE {fts_table} MATCH ?{month_clause}"
             )
             params = [fts_q] + ([month] if month else [])
             return sql, params
@@ -499,34 +540,9 @@ class BCPState:
         like_pat = f"%{escape_like(tok)}%"
         or_clauses = " OR ".join(f"f.{c} LIKE ? ESCAPE '\\'" for c in cols)
         sql = (
-            "SELECT r.pt_num, r.sryym, r.sryym_sort "
-            "FROM receipts_fts f "
-            "JOIN receipts r ON r.rowid = f.rowid "
-            f"WHERE ({or_clauses}){month_clause}"
-        )
-        params = [like_pat] * len(cols) + ([month] if month else [])
-        return sql, params
-
-    def _build_karte_token_query(self, tok: str, cols: list, month: str) -> tuple:
-        month_clause = " AND k.visit_sryym = ?" if month else ""
-        if len(tok) >= 3:
-            col_expr = " ".join(cols)
-            fts_q = f'{{{col_expr}}} : "{tok.replace(chr(34), chr(34)*2)}"'
-            sql = (
-                "SELECT k.pt_num, k.visit_sryym, k.visit_sort "
-                "FROM karte2_fts f "
-                "JOIN karte2_docs k ON k.rowid = f.rowid "
-                f"WHERE karte2_fts MATCH ?{month_clause}"
-            )
-            params = [fts_q] + ([month] if month else [])
-            return sql, params
-
-        like_pat = f"%{escape_like(tok)}%"
-        or_clauses = " OR ".join(f"f.{c} LIKE ? ESCAPE '\\'" for c in cols)
-        sql = (
-            "SELECT k.pt_num, k.visit_sryym, k.visit_sort "
-            "FROM karte2_fts f "
-            "JOIN karte2_docs k ON k.rowid = f.rowid "
+            f"SELECT d.pt_num, d.{month_select} "
+            f"FROM {fts_table} f "
+            f"JOIN {doc_table} d ON d.rowid = f.rowid "
             f"WHERE ({or_clauses}){month_clause}"
         )
         params = [like_pat] * len(cols) + ([month] if month else [])
@@ -726,7 +742,7 @@ class BCPState:
             is_live_newer = bool(
                 d_rec is None or chosen["mtime"] > d_rec["mtime"] + 1.0 or chosen["bytes"] != d_rec["bytes"]
             )
-            page_count = d_rec["page_count"] if (d_rec and not is_live_newer) else (d_rec["page_count"] if d_rec else 0)
+            page_count = d_rec["page_count"] if (d_rec and not is_live_newer) else 0
             mtime_int = int(chosen["mtime"])
 
             karte2_list.append({
@@ -740,7 +756,7 @@ class BCPState:
                 "mtime": mtime_int,
                 "source": source,
                 "is_live_newer": is_live_newer,
-                "pdf_url": f"/karte-pdf/{urllib.parse.quote(p6)}/{urllib.parse.quote(dk)}?v={mtime_int}",
+                "pdf_url": f"/karte-pdf/{urllib.parse.quote(p6)}/{urllib.parse.quote(dk)}?v={mtime_int}_{chosen['bytes']}",
                 "body_preview": body_text[:4000],
                 "body_truncated": len(body_text) > 4000,
             })
@@ -821,9 +837,18 @@ def make_handler(state: BCPState):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format, *args):
-            # 個人情報を含む検索クエリはログに残さず、パス種別のみ簡潔に出力する
+            # 個人情報・患者IDを含む動的セグメントやクエリ文字列をマスクし、パス種別のみ出力する
             path_only = self.path.split("?", 1)[0]
-            sys.stdout.write(f"[{self.log_date_time_string()}] {self.client_address[0]} {self.command} {path_only} {args[1] if len(args) > 1 else ''}\n")
+            if path_only.startswith("/api/patient/"):
+                safe_path = "/api/patient/*"
+            elif path_only.startswith("/karte-pdf/"):
+                safe_path = "/karte-pdf/*"
+            elif path_only.startswith("/pdf/"):
+                safe_path = "/pdf/*"
+            else:
+                safe_path = path_only
+            status = args[1] if len(args) > 1 else ""
+            sys.stdout.write(f"[{self.log_date_time_string()}] {self.client_address[0]} {self.command} {safe_path} {status}\n")
 
         def _check_access(self) -> bool:
             client_ip = self.client_address[0]
@@ -834,14 +859,17 @@ def make_handler(state: BCPState):
 
         def _send_json(self, status: int, data: dict):
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def _send_file(
             self,
@@ -851,57 +879,63 @@ def make_handler(state: BCPState):
             filename: str = "",
             no_cache_pdf: bool = False,
         ):
-            size = os.path.getsize(filepath)
-            range_hdr = self.headers.get("Range")
-            start = 0
-            end = size - 1
-            status = 200
-
-            if range_hdr and range_hdr.startswith("bytes="):
-                spec = range_hdr[6:].split(",")[0].strip()
-                m = re.fullmatch(r"(\d*)-(\d*)", spec)
-                if m:
-                    s_str, e_str = m.group(1), m.group(2)
-                    if s_str and e_str:
-                        start = int(s_str)
-                        end = min(int(e_str), size - 1)
-                    elif s_str:
-                        start = int(s_str)
-                    elif e_str:
-                        start = max(0, size - int(e_str))
-                    if start > end or start >= size:
-                        self.send_response(416)
-                        self.send_header("Content-Range", f"bytes */{size}")
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return
-                    status = 206
-
-            length = end - start + 1
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(length))
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            if status == 206:
-                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            if inline_pdf:
-                safe_name = filename.replace('"', "")
-                self.send_header("Content-Disposition", f'inline; filename="{safe_name}"')
-                if no_cache_pdf:
-                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-                else:
-                    self.send_header("Cache-Control", "private, max-age=60")
-            else:
-                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-                self.send_header("Pragma", "no-cache")
-                self.send_header("Expires", "0")
-            self.end_headers()
-
-            if self.command == "HEAD":
+            try:
+                size = os.path.getsize(filepath)
+                f = open(filepath, "rb")
+            except OSError:
+                self._send_json(404, {"error": "File not found"})
                 return
 
-            with open(filepath, "rb") as f:
+            try:
+                range_hdr = self.headers.get("Range")
+                start = 0
+                end = size - 1
+                status = 200
+
+                if range_hdr and range_hdr.startswith("bytes=") and size > 0:
+                    spec = range_hdr[6:].split(",")[0].strip()
+                    m = re.fullmatch(r"(\d*)-(\d*)", spec)
+                    if m and (m.group(1) or m.group(2)):
+                        s_str, e_str = m.group(1), m.group(2)
+                        if s_str and e_str:
+                            start = int(s_str)
+                            end = min(int(e_str), size - 1)
+                        elif s_str:
+                            start = int(s_str)
+                        elif e_str:
+                            start = max(0, size - int(e_str))
+                        if start > end or start >= size:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{size}")
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                            return
+                        status = 206
+
+                length = max(0, end - start + 1) if size > 0 else 0
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(length))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                if status == 206:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                if inline_pdf:
+                    safe_name = filename.replace('"', "")
+                    self.send_header("Content-Disposition", f'inline; filename="{safe_name}"')
+                    if no_cache_pdf:
+                        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                    else:
+                        self.send_header("Cache-Control", "private, max-age=60")
+                else:
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                    self.send_header("Pragma", "no-cache")
+                    self.send_header("Expires", "0")
+                self.end_headers()
+
+                if self.command == "HEAD" or length == 0:
+                    return
+
                 f.seek(start)
                 remaining = length
                 while remaining > 0:
@@ -910,6 +944,10 @@ def make_handler(state: BCPState):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                f.close()
 
         def do_HEAD(self):
             self.do_GET()
@@ -961,7 +999,7 @@ def make_handler(state: BCPState):
                 try:
                     res = state.get_patient(pt_num)
                     if not res:
-                        self._send_json(404, {"error": f"Patient not found: {html.escape(pt_num)}"})
+                        self._send_json(404, {"error": "Patient not found"})
                         return
                     self._send_json(200, res)
                 except Exception as exc:
@@ -1033,9 +1071,18 @@ def make_handler(state: BCPState):
             self._send_json(405, {"error": "Read-only BCP server: method not allowed"})
 
         def do_PUT(self):
+            if not self._check_access():
+                return
             self._send_json(405, {"error": "Read-only BCP server"})
 
         def do_DELETE(self):
+            if not self._check_access():
+                return
+            self._send_json(405, {"error": "Read-only BCP server"})
+
+        def do_PATCH(self):
+            if not self._check_access():
+                return
             self._send_json(405, {"error": "Read-only BCP server"})
 
     return BCPHandler
@@ -1079,6 +1126,11 @@ def main():
         karte_live_dir=args.karte_live_dir,
     )
     server = ReusableThreadingHTTPServer((args.host, args.port), make_handler(state))
+
+    def handle_sigterm(_signum, _frame):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, handle_sigterm)
     print(f"Karte-BCP-Local Search Server listening on http://{args.host}:{args.port}/")
     for u in get_lan_urls(args.port):
         print(f"  LAN Access: {u}")
@@ -1087,6 +1139,7 @@ def main():
     except KeyboardInterrupt:
         print("\nShutting down...")
         server.shutdown()
+    finally:
         server.server_close()
 
 

@@ -11,7 +11,7 @@ func listPDFs(in dirPath: String) -> [String] {
         fputs("Failed to list dir: \(dirPath)\n", stderr)
         exit(2)
     }
-    return items.filter { $0.lowercased().hasSuffix(".pdf") }.sorted()
+    return items.filter { !$0.hasPrefix(".") && $0.lowercased().hasSuffix(".pdf") }.sorted()
 }
 
 func jsonEscape(_ s: String) -> String {
@@ -62,14 +62,16 @@ case "append":
             targetDoc.insert(page, at: targetDoc.pageCount)
         }
     }
-    let tmpURL = URL(fileURLWithPath: targetPath + ".tmp.pdf")
+    let tmpURL = URL(fileURLWithPath: targetPath + ".\(ProcessInfo.processInfo.processIdentifier).tmp.pdf")
     guard targetDoc.write(to: tmpURL) else {
+        try? FileManager.default.removeItem(at: tmpURL)
         fputs("Failed to write merged PDF: \(targetPath)\n", stderr)
         exit(4)
     }
     do {
         _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: tmpURL)
     } catch {
+        try? FileManager.default.removeItem(at: tmpURL)
         fputs("Failed to replace target PDF: \(error.localizedDescription)\n", stderr)
         exit(5)
     }
@@ -90,7 +92,7 @@ case "count_dir":
         let pc = doc.pageCount
         totalPages += pc
         if pc > 1 {
-            multiPageFiles.append("\"\(name):\(pc)\"")
+            multiPageFiles.append(jsonEscape("\(name):\(pc)"))
         }
     }
     print("{\"fileCount\": \(pdfs.count), \"totalPages\": \(totalPages), \"multiPageFiles\": [\(multiPageFiles.joined(separator: ", "))]}")

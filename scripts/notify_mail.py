@@ -12,9 +12,11 @@ import json
 import os
 import smtplib
 import socket
+import ssl
 import subprocess
 import sys
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -150,12 +152,15 @@ def send_alert_email(
     msg["Subject"] = subject
     msg["From"] = cfg["from_addr"]
     msg["To"] = cfg["to_addr"]
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid()
     msg.set_content(body, charset="utf-8")
 
     try:
+        tls_ctx = ssl.create_default_context()
         with smtplib.SMTP(cfg["smtp_host"], cfg["smtp_port"], timeout=30) as smtp:
             smtp.ehlo()
-            smtp.starttls()
+            smtp.starttls(context=tls_ctx)
             smtp.ehlo()
             smtp.login(cfg["from_addr"], password)
             smtp.send_message(msg)
@@ -244,7 +249,11 @@ def run_setup(config_path: Optional[str] = None) -> int:
 
 
 def run_check_config(config_path: Optional[str] = None) -> int:
-    cfg = load_mail_config(config_path)
+    try:
+        cfg = load_mail_config(config_path)
+    except Exception as exc:
+        print(f"ERROR: failed to load mail config: {exc}", file=sys.stderr)
+        return 1
     pw, kc_msg = get_keychain_password(cfg["keychain_account"], cfg["keychain_service"])
     print(f"config_path     : {cfg['config_path']} (exists={cfg['config_exists']})")
     print(f"smtp            : {cfg['smtp_host']}:{cfg['smtp_port']}")

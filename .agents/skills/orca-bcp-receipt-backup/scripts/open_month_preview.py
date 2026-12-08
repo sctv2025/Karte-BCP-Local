@@ -11,13 +11,20 @@ R02 の FILEKBN に「【点検用】」が含まれることを検証した上�
 
 import argparse
 import json
+import os
 import re
+import sys
 import time
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 
 from export_xc01 import normalize_sryym, run_chrome_js
 
 
 TENKEN_OPTION = "2 点検用レセプト（院外処方含）"
+ERA_KANJI = {"R": "令和", "H": "平成", "S": "昭和"}
 
 
 def to_orca_sryym_input(target_sryym: str) -> str:
@@ -35,17 +42,38 @@ def to_orca_sryym_input(target_sryym: str) -> str:
 
 
 def to_fullwidth_month_label(target_sryym: str) -> str:
-    """'R 8.10' -> '令和　８年１０月', 'R 8. 9' -> '令和　８年　９月' を返す。"""
+    """'R 8.10' -> '令和　８年１０月', 'H30. 9' -> '平成３０年　９月' などを返す。"""
     norm = normalize_sryym(target_sryym)
-    m = re.fullmatch(r"R(\d+)\.(\d+)", norm)
+    m = re.fullmatch(r"([A-Za-z]+)(\d+)\.(\d+)", norm)
     if not m:
         raise ValueError(f"Unsupported sryym format: {target_sryym}")
-    yr = int(m.group(1))
-    mo = int(m.group(2))
+    era_kanji = ERA_KANJI.get(m.group(1).upper())
+    if not era_kanji:
+        raise ValueError(f"Unsupported era in sryym: {target_sryym}")
+    yr = int(m.group(2))
+    mo = int(m.group(3))
     fw_digits = str.maketrans("0123456789", "０１２３４５６７８９")
     yr_str = (f"{yr:2d}".replace(" ", "　")).translate(fw_digits)
     mo_str = (f"{mo:2d}".replace(" ", "　")).translate(fw_digits)
-    return f"令和{yr_str}年{mo_str}月"
+    return f"{era_kanji}{yr_str}年{mo_str}月"
+
+
+def set_orca_input(element_id: str, value: str) -> str:
+    """ORCA入力欄に値を設定し input/change/Enter イベントを発火する。"""
+    js = f'''
+    (function() {{
+      const el = document.getElementById({json.dumps(element_id)});
+      if (!el) return "";
+      el.focus();
+      el.value = {json.dumps(value)};
+      el.dispatchEvent(new Event("input", {{bubbles: true}}));
+      el.dispatchEvent(new Event("change", {{bubbles: true}}));
+      el.dispatchEvent(new KeyboardEvent("keydown", {{key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true}}));
+      el.dispatchEvent(new KeyboardEvent("keyup", {{key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true}}));
+      return el.value;
+    }})()
+    '''
+    return run_chrome_js(js)
 
 
 def get_visible_windows() -> list:
@@ -123,19 +151,7 @@ def open_month_preview(target_sryym: str, tenken_create: bool = False):
         print(f"[Nav] Verified R03 mode='{lbl}'")
 
         if tenken_create:
-            set_prtkbn_js = f'''
-            (function() {{
-              const inp = document.getElementById("R03.fixed6.PRTKBNCOMBO.PRTKBN");
-              inp.focus();
-              inp.value = {json.dumps(TENKEN_OPTION)};
-              inp.dispatchEvent(new Event("input", {{bubbles: true}}));
-              inp.dispatchEvent(new Event("change", {{bubbles: true}}));
-              inp.dispatchEvent(new KeyboardEvent("keydown", {{key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true}}));
-              inp.dispatchEvent(new KeyboardEvent("keyup", {{key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true}}));
-              return inp.value;
-            }})()
-            '''
-            prt_val = run_chrome_js(set_prtkbn_js)
+            set_orca_input("R03.fixed6.PRTKBNCOMBO.PRTKBN", TENKEN_OPTION)
             time.sleep(0.4)
             prt_check = run_chrome_js('document.getElementById("R03.fixed6.PRTKBNCOMBO.PRTKBN")?.value || ""')
             if prt_check != TENKEN_OPTION:
@@ -143,19 +159,7 @@ def open_month_preview(target_sryym: str, tenken_create: bool = False):
             print(f"[Nav] Verified PRTKBN='{prt_check}'")
 
         # 診療年月を設定して確定
-        set_sryym_js = f'''
-        (function() {{
-          const el = document.getElementById("R03.fixed6.SRYYM");
-          el.focus();
-          el.value = {json.dumps(orca_sryym)};
-          el.dispatchEvent(new Event("input", {{bubbles: true}}));
-          el.dispatchEvent(new Event("change", {{bubbles: true}}));
-          el.dispatchEvent(new KeyboardEvent("keydown", {{key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true}}));
-          el.dispatchEvent(new KeyboardEvent("keyup", {{key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true}}));
-          return el.value;
-        }})()
-        '''
-        actual_val = run_chrome_js(set_sryym_js)
+        actual_val = set_orca_input("R03.fixed6.SRYYM", orca_sryym)
         time.sleep(0.5)
 
         if tenken_create:
@@ -334,7 +338,7 @@ def open_month_preview(target_sryym: str, tenken_create: bool = False):
                 and normalize_sryym(fr[3]) == expected_norm
                 and state["psData"].startswith("blob:")
             ):
-                print(f"[Nav] XC01 ready for {expected_norm}: rows={state['nonEmpty']}, firstRow={fr}")
+                print(f"[Nav] XC01 ready for {expected_norm}: rows={state['nonEmpty']}, firstRowNum={fr[0]}, sryym={fr[3]}")
                 return
             run_chrome_js('document.getElementById("XC01.fixed32.B02")?.click(); "ok";')
         else:

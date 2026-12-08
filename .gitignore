@@ -1,0 +1,42 @@
+# Patient Receipt PDFs & Manifest CSVs (PHI/PII & Large Binary Data)
+*.pdf
+*.csv
+R*.*/
+[A-Za-z][0-9]*\.[0-9]*/
+*_manifest.csv
+karte2/
+
+# Search Index SQLite DB & Server runtime files (contains PHI/PII)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.pid
+logs/
+sync_state.json
+
+# Credentials & mail notification config
+.env
+.env.*
+*.secret
+*mail_config*.json
+*mail*.conf
+
+# Compiled Swift binaries
+scripts/pdf_tool
+.agents/skills/**/pdf_tool
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Temp files & logs
+/tmp/
+tmp/
+*.log

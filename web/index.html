@@ -1,0 +1,2976 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Karte-BCP-Local | 点検用レセプト・カルテ2号用紙 院内検索</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #cbd5e1;
+      --border-light: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-soft: #64748b;
+      --primary: #0f766e;
+      --primary-hover: #0d9488;
+      --primary-bg: #f0fdfa;
+      --primary-border: #99f6e4;
+      --accent: #1d4ed8;
+      --accent-bg: #eff6ff;
+      --rx-bg: #ecfdf5;
+      --rx-border: #6ee7b7;
+      --rx-text: #065f46;
+      --diag-bg: #fffbeb;
+      --diag-border: #fcd34d;
+      --diag-text: #92400e;
+      --warn-bg: #fef2f2;
+      --warn-text: #991b1b;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+      --radius: 10px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select {
+      font: inherit;
+      color: inherit;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    body.is-resizing,
+    body.is-resizing * {
+      cursor: col-resize !important;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body.is-resizing iframe {
+      pointer-events: none;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 10px 16px;
+      background: #0f172a;
+      color: #f8fafc;
+      flex-shrink: 0;
+      border-bottom: 1px solid #1e293b;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1 1 240px;
+    }
+
+    .brand-badge {
+      background: #0d9488;
+      color: #fff;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      letter-spacing: 0.03em;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .topbar-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .pill-ro {
+      background: #064e3b;
+      border-color: #047857;
+      color: #a7f3d0;
+      font-weight: 600;
+    }
+
+    .btn-header {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .btn-header:hover {
+      background: #334155;
+    }
+
+    /* Mobile pane switcher */
+    .mobile-tabs {
+      display: none;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 6px 10px;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .mobile-tab {
+      flex: 1;
+      min-width: 0;
+      padding: 8px 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mobile-tab[aria-selected="true"] {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    /* Main 3-pane layout */
+    .workspace {
+      --left-w: 336px;
+      --center-w: 480px;
+      display: grid;
+      grid-template-columns: var(--left-w) 8px var(--center-w) 8px minmax(0, 1fr);
+      gap: 0;
+      padding: 10px;
+      flex: 1;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .pane {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .pane-resizer {
+      width: 8px;
+      cursor: col-resize;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      touch-action: none;
+      user-select: none;
+      outline: none;
+    }
+    .pane-resizer::before {
+      content: "";
+      position: absolute;
+      top: 8px;
+      bottom: 8px;
+      left: 50%;
+      width: 2px;
+      transform: translateX(-50%);
+      border-radius: 999px;
+      background: transparent;
+      transition: background-color 0.15s, width 0.15s;
+    }
+    .pane-resizer::after {
+      content: "";
+      position: relative;
+      width: 3px;
+      height: 36px;
+      border-radius: 999px;
+      background: var(--border);
+      transition: background-color 0.15s, width 0.15s, height 0.15s;
+    }
+    .pane-resizer:hover::before,
+    .pane-resizer:focus-visible::before,
+    .pane-resizer.is-dragging::before {
+      background: rgba(13, 148, 136, 0.28);
+      width: 3px;
+    }
+    .pane-resizer:hover::after,
+    .pane-resizer:focus-visible::after,
+    .pane-resizer.is-dragging::after {
+      background: var(--primary);
+      width: 4px;
+      height: 56px;
+    }
+    .pane-resizer:focus-visible {
+      box-shadow: inset 0 0 0 2px rgba(15, 118, 110, 0.35);
+      border-radius: 4px;
+    }
+
+    /* Left Pane: Search & Patient List */
+    .search-box-wrap {
+      padding: 12px;
+      border-bottom: 1px solid var(--border-light);
+      background: var(--surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+      min-width: 0;
+    }
+
+    .search-input-row {
+      position: relative;
+      display: flex;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .search-input {
+      width: 100%;
+      min-width: 0;
+      flex: 1;
+      padding: 9px 12px;
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      background: var(--surface);
+      outline: none;
+    }
+    .search-input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+    }
+
+    .btn-clear {
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 8px;
+      font-size: 12px;
+      cursor: pointer;
+      color: var(--text-muted);
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .btn-clear:hover {
+      background: var(--border-light);
+    }
+
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      min-width: 0;
+    }
+
+    .mode-group {
+      display: flex;
+      flex: 1 1 240px;
+      min-width: 0;
+      background: var(--border-light);
+      border-radius: 7px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .mode-btn {
+      flex: 1 1 auto;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      padding: 5px 3px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border-radius: 5px;
+      cursor: pointer;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .mode-btn[aria-pressed="true"] {
+      background: var(--surface);
+      color: var(--primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .month-select {
+      padding: 5px 8px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface);
+      font-size: 12px;
+      flex: 0 1 auto;
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    .search-status {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--text-soft);
+      padding: 0 2px;
+    }
+
+    .patient-list {
+      flex: 1;
+      min-height: 0;
+      min-width: 0;
+      overflow-y: auto;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .patient-card {
+      text-align: left;
+      width: 100%;
+      flex-shrink: 0;
+      min-width: 0;
+      padding: 9px 10px;
+      border: 1px solid var(--border-light);
+      border-radius: 8px;
+      background: var(--surface);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.12s, background-color 0.12s;
+    }
+    .patient-card:hover {
+      border-color: var(--primary-border);
+      background: var(--surface-alt);
+    }
+    .patient-card.active {
+      border-color: var(--primary);
+      background: var(--primary-bg);
+      box-shadow: inset 3px 0 0 var(--primary);
+    }
+
+    .pc-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .pc-name-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .pc-id {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--primary);
+      background: var(--primary-bg);
+      border: 1px solid var(--primary-border);
+      padding: 1px 5px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+
+    .pc-name {
+      font-size: 14.5px;
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .pc-visits {
+      font-size: 11px;
+      color: var(--text-soft);
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .pc-sub {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      gap: 4px 8px;
+      min-width: 0;
+    }
+
+    .pc-snippet {
+      font-size: 11.5px;
+      color: var(--rx-text);
+      background: var(--rx-bg);
+      border-radius: 4px;
+      padding: 3px 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .pc-hit-months {
+      font-size: 11px;
+      color: var(--accent);
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .pc-badges {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .pc-badge-k2 {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--accent-bg);
+      color: var(--accent);
+      border: 1px solid #bfdbfe;
+      white-space: nowrap;
+    }
+    .pc-badge-k2only {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fcd34d;
+      white-space: nowrap;
+    }
+    .pc-snippet-k2 {
+      font-size: 11.5px;
+      color: #1e40af;
+      background: var(--accent-bg);
+      border-radius: 4px;
+      padding: 3px 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    /* Center Pane: Patient Detail */
+    .detail-header {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-light);
+      background: var(--surface-alt);
+      flex-shrink: 0;
+      min-width: 0;
+    }
+
+    .dh-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .dh-identity {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1 1 220px;
+    }
+
+    .dh-kana {
+      font-size: 11.5px;
+      color: var(--text-soft);
+      letter-spacing: 0.04em;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .dh-name-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .dh-name {
+      font-size: 20px;
+      font-weight: 800;
+      min-width: 0;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+
+    .dh-id {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--primary);
+      color: #fff;
+      flex-shrink: 0;
+    }
+
+    .dh-demo {
+      font-size: 13px;
+      color: var(--text-muted);
+      display: flex;
+      gap: 4px 10px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .dh-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .btn-toggle {
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .btn-toggle[aria-pressed="true"] {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .months-wrap {
+      border-bottom: 1px solid var(--border-light);
+      background: var(--surface);
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    /* Detail segment tabs (Receipt vs Karte2) */
+    .detail-tabs {
+      display: flex;
+      gap: 6px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border-light);
+      flex-shrink: 0;
+      min-width: 0;
+    }
+    .detail-tab {
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 7px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-alt);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-muted);
+      cursor: pointer;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+    }
+    .detail-tab:hover {
+      border-color: var(--primary);
+    }
+    .detail-tab[aria-pressed="true"] {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .detail-tab.is-karte2[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .detail-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+    }
+
+    /* Karte2 quickbar inside receipt tab & Karte2 list view */
+    .k2-quickbar {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 9px 12px;
+      border: 1px solid #bfdbfe;
+      border-radius: 9px;
+      background: var(--accent-bg);
+      flex-shrink: 0;
+      min-width: 0;
+    }
+    .k2-quickbar-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #1e40af;
+    }
+    .k2-quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .k2-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border: 1px solid #93c5fd;
+      border-radius: 999px;
+      background: #fff;
+      color: #1e3a8a;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .k2-chip:hover {
+      border-color: var(--accent);
+      background: #dbeafe;
+    }
+    .k2-chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .k2-notice {
+      padding: 7px 14px;
+      background: #eff6ff;
+      border-bottom: 1px solid #dbeafe;
+      color: #1e40af;
+      font-size: 11.5px;
+      line-height: 1.4;
+      flex-shrink: 0;
+    }
+    .k2-filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border-light);
+      flex-shrink: 0;
+      min-width: 0;
+    }
+    .k2-filter-input {
+      flex: 1 1 160px;
+      min-width: 0;
+      padding: 5px 9px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-size: 12.5px;
+      background: var(--surface);
+      outline: none;
+    }
+    .k2-filter-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.14);
+    }
+    .k2-filter-count {
+      font-size: 11.5px;
+      color: var(--text-soft);
+      white-space: nowrap;
+    }
+
+    .k2-card {
+      flex-shrink: 0;
+      min-width: 0;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      overflow: hidden;
+      transition: border-color 0.12s, box-shadow 0.12s;
+    }
+    .k2-card:hover {
+      border-color: #93c5fd;
+    }
+    .k2-card.active {
+      border-color: var(--accent);
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .k2-card-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 8px;
+      padding: 8px 12px;
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border-light);
+      cursor: pointer;
+    }
+    .k2-card.active .k2-card-hdr {
+      background: var(--accent-bg);
+    }
+    .k2-date-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .k2-date {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 800;
+      color: #1e3a8a;
+    }
+    .k2-meta-tag {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #e2e8f0;
+      color: #334155;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .k2-meta-tag.is-live {
+      background: #dcfce7;
+      color: #166534;
+    }
+    .k2-card-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .k2-body-text {
+      margin: 0;
+      padding: 9px 12px;
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      background: var(--surface);
+    }
+    .k2-body-collapsed {
+      max-height: 92px;
+      overflow: hidden;
+      position: relative;
+    }
+    .pdf-kind-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .pdf-kind-badge.is-receipt {
+      background: var(--primary-bg);
+      color: var(--primary);
+      border: 1px solid var(--primary-border);
+    }
+    .pdf-kind-badge.is-karte2 {
+      background: var(--accent-bg);
+      color: var(--accent);
+      border: 1px solid #bfdbfe;
+    }
+
+    .months-bar {
+      padding: 8px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-content: flex-start;
+      gap: 6px;
+      max-height: 108px;
+      overflow-y: auto;
+      background: var(--surface);
+      min-width: 0;
+    }
+
+    .months-bar.expanded {
+      max-height: 38vh;
+    }
+
+    .months-toggle-row {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 14px;
+      background: var(--surface-alt);
+      border-top: 1px solid var(--border-light);
+      font-size: 11.5px;
+      color: var(--text-soft);
+      min-width: 0;
+    }
+    .months-toggle-row.visible {
+      display: flex;
+    }
+
+    .month-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface-alt);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.3;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .month-chip:hover {
+      border-color: var(--primary);
+    }
+    .month-chip.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .rx-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10b981;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .month-chip.active .rx-dot {
+      background: #a7f3d0;
+    }
+
+    .detail-body {
+      flex: 1;
+      min-height: 0;
+      min-width: 0;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .section-card {
+      flex-shrink: 0;
+      min-width: 0;
+      border: 1px solid var(--border-light);
+      border-radius: 9px;
+      overflow: visible;
+      background: var(--surface);
+    }
+
+    .section-card.rx-card {
+      border-color: var(--rx-border);
+      background: var(--rx-bg);
+    }
+
+    .section-card.diag-card {
+      border-color: var(--diag-border);
+      background: var(--diag-bg);
+    }
+
+    .section-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+      border-radius: 8px 8px 0 0;
+      min-width: 0;
+    }
+    .section-hdr > span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .section-card:not(.rx-card):not(.diag-card) .section-hdr {
+      background: var(--surface-alt);
+    }
+
+    .rx-card .section-hdr {
+      color: var(--rx-text);
+    }
+    .diag-card .section-hdr {
+      color: var(--diag-text);
+    }
+
+    .btn-mini {
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid rgba(0, 0, 0, 0.15);
+      background: rgba(255, 255, 255, 0.85);
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.35;
+      cursor: pointer;
+      flex-shrink: 0;
+      white-space: nowrap;
+      transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .btn-mini:hover:not(:disabled) {
+      background: #fff;
+    }
+    .btn-mini:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .btn-mini.is-copied {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .btn-mini.is-copied:hover {
+      background: var(--primary-hover);
+    }
+
+    .item-list {
+      list-style: none;
+      margin: 0;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .item-li {
+      font-size: 13px;
+      line-height: 1.45;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.8);
+      border: 1px solid rgba(0, 0, 0, 0.05);
+      min-width: 0;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+
+    .item-li.rx-item {
+      font-weight: 600;
+      font-size: 13.5px;
+      color: #064e3b;
+      background: #ffffff;
+      border-color: #a7f3d0;
+    }
+
+    .diag-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 10px 12px;
+      min-width: 0;
+    }
+
+    .diag-pill {
+      background: #ffffff;
+      border: 1px solid #fde68a;
+      color: #78350f;
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.4;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      max-width: 100%;
+    }
+
+    mark.hl {
+      background: #fef08a;
+      color: #0f172a;
+      padding: 0 2px;
+      border-radius: 3px;
+    }
+
+    .timeline-block {
+      flex-shrink: 0;
+      min-width: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: visible;
+      background: var(--surface);
+    }
+    .timeline-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 7px 11px;
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border-light);
+      border-radius: 7px 7px 0 0;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      min-width: 0;
+    }
+    .timeline-hdr > span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .timeline-hdr-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .timeline-pdf-hint {
+      font-size: 11.5px;
+      color: var(--primary);
+      white-space: nowrap;
+    }
+    .timeline-hdr:hover {
+      background: var(--primary-bg);
+    }
+
+    /* Right Pane: PDF Viewer */
+    .pdf-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-light);
+      background: var(--surface-alt);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .pdf-title {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+      min-width: 0;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+
+    .pdf-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .btn-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      color: var(--text);
+      cursor: pointer;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .btn-link:hover {
+      background: var(--border-light);
+    }
+    .btn-link.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+    .btn-link.primary:hover {
+      background: var(--primary-hover);
+    }
+
+    .pdf-frame {
+      flex: 1;
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
+      border: none;
+      background: #525659;
+    }
+
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      padding: 24px;
+      text-align: center;
+      color: var(--text-soft);
+      gap: 8px;
+      font-size: 14px;
+    }
+
+    dialog.info-dialog {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0;
+      max-width: 560px;
+      width: calc(100% - 32px);
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+    }
+    dialog.info-dialog::backdrop {
+      background: rgba(15, 23, 42, 0.5);
+    }
+    .dlg-inner {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .dlg-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-light);
+      padding-bottom: 8px;
+    }
+    .dlg-hdr h2 {
+      margin: 0;
+      font-size: 16px;
+    }
+    .url-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .url-box {
+      flex: 1;
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      user-select: all;
+      overflow-wrap: anywhere;
+    }
+
+    /* Toast notification */
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      inset: auto 18px 18px auto;
+      margin: 0;
+      z-index: 9999;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
+      font-size: 13px;
+      font-weight: 600;
+      max-width: min(360px, calc(100vw - 36px));
+      pointer-events: none;
+    }
+    .toast.show {
+      display: flex;
+    }
+    .toast.is-success {
+      background: #064e3b;
+      border-color: #059669;
+      color: #ecfdf5;
+    }
+    .toast.is-error {
+      background: #7f1d1d;
+      border-color: #dc2626;
+      color: #fef2f2;
+    }
+
+    @media (max-width: 1024px) {
+      .mobile-tabs {
+        display: flex;
+      }
+      .workspace, .workspace.pdf-wide {
+        grid-template-columns: 1fr;
+        padding: 8px;
+      }
+      .pane-resizer {
+        display: none;
+      }
+      .pane {
+        display: none;
+      }
+      .pane.mobile-active {
+        display: flex;
+      }
+      .topbar-meta .pill-stat {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge">BCP検索</span>
+        <span class="brand-title">Karte-BCP-Local レセプト・カルテ2号院内検索</span>
+      </div>
+      <div class="topbar-meta">
+        <span class="pill pill-ro">読み取り専用</span>
+        <span class="pill pill-stat" id="corpusStats">読込中...</span>
+        <button type="button" class="btn-header" id="btnHelp">接続URL / 操作方法</button>
+      </div>
+    </header>
+
+    <nav class="mobile-tabs" aria-label="表示切替">
+      <button type="button" class="mobile-tab" data-pane="paneSearch" aria-selected="true">1. 検索・患者一覧</button>
+      <button type="button" class="mobile-tab" data-pane="paneDetail" aria-selected="false">2. 処方・カルテ</button>
+      <button type="button" class="mobile-tab" data-pane="panePdf" aria-selected="false">3. PDF原本</button>
+    </nav>
+
+    <main class="workspace" id="workspace">
+      <!-- Left: Search -->
+      <section class="pane mobile-active" id="paneSearch" aria-label="患者検索">
+        <div class="search-box-wrap">
+          <div class="search-input-row">
+            <input
+              type="search"
+              id="searchInput"
+              class="search-input"
+              placeholder="ID・氏名・カナ・生年月日・薬名・病名・カルテ (/)"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <button type="button" class="btn-clear" id="btnClear" title="検索クリア (Esc)">クリア</button>
+          </div>
+          <div class="filter-row">
+            <div class="mode-group" role="group" aria-label="検索対象">
+              <button type="button" class="mode-btn" data-mode="all" aria-pressed="true">すべて</button>
+              <button type="button" class="mode-btn" data-mode="patient" aria-pressed="false">患者</button>
+              <button type="button" class="mode-btn" data-mode="rx" aria-pressed="false">処方薬</button>
+              <button type="button" class="mode-btn" data-mode="diag" aria-pressed="false">傷病名</button>
+              <button type="button" class="mode-btn" data-mode="karte" aria-pressed="false">カルテ2号</button>
+            </div>
+            <select id="monthSelect" class="month-select" aria-label="診療年月フィルタ">
+              <option value="">全期間</option>
+            </select>
+          </div>
+          <div class="search-status">
+            <span id="resultCount">検索中...</span>
+            <span id="searchLatency"></span>
+          </div>
+        </div>
+        <div class="patient-list" id="patientList" role="listbox" aria-label="患者検索結果"></div>
+      </section>
+
+      <div
+        class="pane-resizer"
+        id="resizerLeft"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="検索一覧と詳細ペインの幅を調整（ダブルクリックで初期化）"
+        tabindex="0"
+      ></div>
+
+      <!-- Center: Clinical Summary -->
+      <section class="pane" id="paneDetail" aria-label="処方薬・傷病名・カルテ2号詳細">
+        <div class="empty-state" id="detailEmpty">
+          <strong>左のリストから患者を選択してください</strong>
+          <span>患者番号・氏名（ひらがな可）・生年月日（西暦/和暦）・処方薬剤名・傷病名・カルテ2号用紙で横断検索できます。</span>
+        </div>
+        <div id="detailContent" style="display:none; flex-direction:column; height:100%; min-height:0; min-width:0;">
+          <div class="detail-header">
+            <div class="dh-top">
+              <div class="dh-identity">
+                <span class="dh-kana" id="ptKana"></span>
+                <div class="dh-name-row">
+                  <span class="dh-id" id="ptId"></span>
+                  <span class="dh-name" id="ptName"></span>
+                </div>
+                <div class="dh-demo" id="ptDemo"></div>
+              </div>
+              <div class="dh-actions">
+                <button type="button" class="btn-toggle" id="btnTimelineMode" aria-pressed="false">
+                  全月の処方履歴を一覧表示
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="detail-tabs" role="tablist" aria-label="表示種別">
+            <button type="button" class="detail-tab" id="tabReceipt" role="tab" aria-pressed="true">レセプト（処方・病名）</button>
+            <button type="button" class="detail-tab is-karte2" id="tabKarte2" role="tab" aria-pressed="false">カルテ2号用紙</button>
+          </div>
+          <div id="receiptPanel" class="detail-panel">
+            <div class="months-wrap" id="monthsWrap">
+              <div class="months-bar" id="monthsBar" aria-label="受診年月一覧"></div>
+              <div class="months-toggle-row" id="monthsToggleRow">
+                <span id="monthsCountHint"></span>
+                <button type="button" class="btn-mini" id="btnToggleMonths" aria-expanded="false">月タブをすべて表示</button>
+              </div>
+            </div>
+            <div class="detail-body" id="detailBody"></div>
+          </div>
+          <div id="karte2Panel" class="detail-panel" style="display:none;">
+            <div class="k2-notice">
+              電子カルテで閉じたタイミングの自動出力PDF（過去2年分〜現在まで）が対象です。全期間・電子カルテ内全データを含むものではありません。
+            </div>
+            <div class="k2-filter-bar">
+              <select id="k2MonthFilter" class="month-select" aria-label="カルテ年月フィルタ">
+                <option value="">すべての年月</option>
+              </select>
+              <input type="search" id="k2TextFilter" class="k2-filter-input" placeholder="この患者のカルテ内を絞り込み..." autocomplete="off" spellcheck="false">
+              <span class="k2-filter-count" id="k2FilterCount"></span>
+            </div>
+            <div class="detail-body" id="karte2Body"></div>
+          </div>
+        </div>
+      </section>
+
+      <div
+        class="pane-resizer"
+        id="resizerRight"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="詳細ペインとPDFプレビューの幅を調整（ダブルクリックで初期化）"
+        tabindex="0"
+      ></div>
+
+      <!-- Right: PDF Preview -->
+      <section class="pane" id="panePdf" aria-label="PDFプレビュー">
+        <div class="pdf-toolbar">
+          <div style="display:flex; align-items:center; gap:7px; min-width:0; flex:1 1 160px;">
+            <span class="pdf-kind-badge" id="pdfKindBadge" style="display:none;"></span>
+            <span class="pdf-title" id="pdfTitle">PDF未選択</span>
+          </div>
+          <div class="pdf-actions">
+            <button type="button" class="btn-link" id="btnPdfWide" aria-pressed="false">PDF拡大</button>
+            <a class="btn-link primary" id="btnOpenPdf" href="#" target="_blank" rel="noopener" style="display:none;">別タブで開く</a>
+            <button type="button" class="btn-link" id="btnPrintPdf" style="display:none;">印刷</button>
+          </div>
+        </div>
+        <div class="empty-state" id="pdfEmpty">
+          <span>患者と診療年月（またはカルテ2号用紙）を選択すると、原本PDFがここに表示されます。</span>
+        </div>
+        <iframe id="pdfFrame" class="pdf-frame" title="PDFプレビュー" style="display:none;"></iframe>
+      </section>
+    </main>
+  </div>
+
+  <div id="copyToast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <dialog class="info-dialog" id="helpDialog">
+    <div class="dlg-inner">
+      <div class="dlg-hdr">
+        <h2>院内LANアクセスURL・操作ガイド</h2>
+        <button type="button" class="btn-clear" id="btnCloseHelp">閉じる</button>
+      </div>
+      <div>
+        <p style="margin:0 0 6px; font-size:13px; color:var(--text-muted);">
+          院内ネットワーク（同一LAN / VPN）内のPC・iPadブラウザから下記URLでアクセスできます。すべて読み取り専用で、原本ファイルは保護されています。
+        </p>
+        <div id="lanUrlList" style="display:flex; flex-direction:column; gap:6px;"></div>
+      </div>
+      <div style="font-size:13px; line-height:1.6;">
+        <strong>検索のコツ・ショートカット</strong>
+        <ul style="margin:6px 0 0; padding-left:18px;">
+          <li><code>/</code> キー：検索ボックスへ移動 / <code>Esc</code>：検索クリア</li>
+          <li><code>↑</code> <code>↓</code> キー：患者リストを上下に移動</li>
+          <li><code>←</code> <code>→</code> キー：受診月タブ（またはカルテ2号）を前後に移動</li>
+          <li>ペイン境界線のドラッグで幅調整・ダブルクリックで初期幅にリセット</li>
+          <li>スペース区切りで複数条件のAND検索（例：<code>高血圧 カルブロック</code> / <code>カルテ2号</code> モードで経過記録内を横断検索）</li>
+          <li>ひらがな氏名検索・先頭0なしの患者番号（例：<code>99999</code>）・生年月日（例：<code>1970-01-01</code>, <code>昭45.01.01</code>）に対応</li>
+          <li><strong>カルテ2号用紙連携</strong>：過去2年分〜以降の電子カルテ自動出力PDFに対応。院内共有フォルダがマウント中なら、インデックス更新前でも当日の新規・上書きPDFを直接参照します。</li>
+        </ul>
+      </div>
+    </div>
+  </dialog>
+
+  <script>
+    "use strict";
+
+    const MOBILE_BREAKPOINT = 1024;
+    const LAYOUT_STORAGE_KEY = "karteBcpPaneLayout_v1";
+    const MIN_LEFT_PANE = 220;
+    const MIN_CENTER_PANE = 280;
+    const MIN_RIGHT_PANE = 280;
+    const DEFAULT_RATIOS = { left: 0.25, center: 0.35 };
+    const WIDE_RATIOS = { left: 0.19, center: 0.26 };
+
+    function isMobileViewport() {
+      return window.innerWidth <= MOBILE_BREAKPOINT;
+    }
+
+    function loadSavedRatios() {
+      try {
+        const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          typeof parsed.left === "number" && Number.isFinite(parsed.left) &&
+          typeof parsed.center === "number" && Number.isFinite(parsed.center) &&
+          parsed.left > 0.08 && parsed.left < 0.75 &&
+          parsed.center > 0.10 && parsed.center < 0.80 &&
+          (parsed.left + parsed.center) < 0.90
+        ) {
+          return { left: parsed.left, center: parsed.center };
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    function saveRatios(ratios) {
+      try {
+        if (!ratios) {
+          localStorage.removeItem(LAYOUT_STORAGE_KEY);
+        } else {
+          localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(ratios));
+        }
+      } catch (_) {}
+    }
+
+    const state = {
+      q: "",
+      mode: "all",
+      month: "",
+      results: [],
+      selectedPtNum: null,
+      patientData: null,
+      selectedSryym: null,
+      detailTab: "receipt",
+      selectedKarteKey: null,
+      karteMonthFilter: "",
+      karteTextFilter: "",
+      expandedKarteKeys: new Set(),
+      activePdfKind: null,
+      timelineMode: false,
+      monthsExpanded: false,
+      pdfWide: false,
+      customRatios: loadSavedRatios(),
+      wideCustomRatios: null,
+      stats: null,
+      searchSeq: 0,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const searchInput = $("searchInput");
+    const monthSelect = $("monthSelect");
+    const patientList = $("patientList");
+    const resultCount = $("resultCount");
+    const searchLatency = $("searchLatency");
+
+    let toastTimer = null;
+    function showToast(message, type = "success") {
+      const toast = $("copyToast");
+      if (!toast) return;
+      if (typeof toast.showPopover === "function" && !toast.hasAttribute("popover")) {
+        toast.setAttribute("popover", "manual");
+      }
+      toast.textContent = message;
+      toast.className = "toast show " + (type === "error" ? "is-error" : "is-success");
+      if (typeof toast.showPopover === "function") {
+        try {
+          if (!toast.matches(":popover-open")) toast.showPopover();
+        } catch (_) {}
+      }
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove("show");
+        if (typeof toast.hidePopover === "function") {
+          try {
+            if (toast.matches(":popover-open")) toast.hidePopover();
+          } catch (_) {}
+        }
+      }, 2400);
+    }
+
+    const copyResetTimers = new WeakMap();
+
+    function fallbackExecCopy(text, hostEl) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.setAttribute("aria-hidden", "true");
+      ta.style.cssText = "position:fixed;top:0;left:-9999px;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;font-size:16px;";
+      const prevFocus = document.activeElement;
+      const mountNode = hostEl || document.body;
+      mountNode.appendChild(ta);
+      let ok = false;
+      try {
+        try {
+          ta.focus({ preventScroll: true });
+        } catch (_) {
+          ta.focus();
+        }
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        ok = document.execCommand("copy");
+      } catch (_) {
+        ok = false;
+      } finally {
+        if (ta.parentNode) ta.parentNode.removeChild(ta);
+        if (prevFocus && typeof prevFocus.focus === "function" && document.contains(prevFocus)) {
+          try {
+            prevFocus.focus({ preventScroll: true });
+          } catch (_) {}
+        }
+      }
+      return ok;
+    }
+
+    async function copyTextToClipboard(text, triggerBtn, defaultLabel) {
+      const payload = String(text ?? "");
+      if (!payload) {
+        showToast("コピー対象の内容がありません", "error");
+        return false;
+      }
+
+      let copied = false;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function" && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(payload);
+          copied = true;
+        } catch (_) {
+          copied = false;
+        }
+      }
+
+      if (!copied) {
+        const dialogHost = triggerBtn && triggerBtn.closest ? triggerBtn.closest("dialog[open]") : null;
+        copied = fallbackExecCopy(payload, dialogHost || document.body);
+      }
+
+      if (copied) {
+        if (triggerBtn) {
+          const prevTimer = copyResetTimers.get(triggerBtn);
+          if (prevTimer) clearTimeout(prevTimer);
+          const label = defaultLabel ?? triggerBtn.dataset.defaultLabel ?? triggerBtn.textContent;
+          triggerBtn.dataset.defaultLabel = label;
+          triggerBtn.textContent = "✓ コピー済み";
+          triggerBtn.classList.add("is-copied");
+          const timer = setTimeout(() => {
+            triggerBtn.textContent = label;
+            triggerBtn.classList.remove("is-copied");
+            copyResetTimers.delete(triggerBtn);
+          }, 1600);
+          copyResetTimers.set(triggerBtn, timer);
+        }
+        showToast("クリップボードにコピーしました", "success");
+        return true;
+      }
+
+      showToast("クリップボードへのコピーに失敗しました", "error");
+      return false;
+    }
+
+    function wireCopyButton(btn, items, buildText, defaultLabel, emptyMessage) {
+      if (!btn) return;
+      const hasItems = Array.isArray(items) && items.length > 0;
+      if (!hasItems) {
+        btn.disabled = true;
+        btn.title = emptyMessage;
+      }
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!hasItems) {
+          showToast(emptyMessage, "error");
+          return;
+        }
+        copyTextToClipboard(buildText(), btn, defaultLabel);
+      });
+    }
+
+    function clampPaneWidths(leftPx, centerPx, availW) {
+      const minSum = MIN_LEFT_PANE + MIN_CENTER_PANE + MIN_RIGHT_PANE;
+      if (availW <= 0) return { left: MIN_LEFT_PANE, center: MIN_CENTER_PANE, right: MIN_RIGHT_PANE };
+      if (availW <= minSum) {
+        const scale = availW / minSum;
+        const l = Math.floor(MIN_LEFT_PANE * scale);
+        const c = Math.floor(MIN_CENTER_PANE * scale);
+        return { left: l, center: c, right: Math.max(0, availW - l - c) };
+      }
+      let l = Math.round(leftPx);
+      let c = Math.round(centerPx);
+      l = Math.max(MIN_LEFT_PANE, Math.min(l, availW - MIN_CENTER_PANE - MIN_RIGHT_PANE));
+      c = Math.max(MIN_CENTER_PANE, Math.min(c, availW - l - MIN_RIGHT_PANE));
+      return { left: l, center: c, right: availW - l - c };
+    }
+
+    function getWorkspaceMetrics() {
+      const ws = $("workspace");
+      const cs = getComputedStyle(ws);
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      const r1 = $("resizerLeft") ? ($("resizerLeft").getBoundingClientRect().width || 8) : 8;
+      const r2 = $("resizerRight") ? ($("resizerRight").getBoundingClientRect().width || 8) : 8;
+      const availW = Math.max(0, ws.clientWidth - padL - padR - r1 - r2);
+      return { ws, availW };
+    }
+
+    function updateResizerAria(leftPx, centerPx, availW) {
+      const rLeft = $("resizerLeft");
+      const rRight = $("resizerRight");
+      if (rLeft) {
+        rLeft.setAttribute("aria-valuemin", String(MIN_LEFT_PANE));
+        rLeft.setAttribute("aria-valuemax", String(Math.max(MIN_LEFT_PANE, availW - MIN_CENTER_PANE - MIN_RIGHT_PANE)));
+        rLeft.setAttribute("aria-valuenow", String(Math.round(leftPx)));
+      }
+      if (rRight) {
+        rRight.setAttribute("aria-valuemin", String(MIN_CENTER_PANE));
+        rRight.setAttribute("aria-valuemax", String(Math.max(MIN_CENTER_PANE, availW - leftPx - MIN_RIGHT_PANE)));
+        rRight.setAttribute("aria-valuenow", String(Math.round(centerPx)));
+      }
+    }
+
+    function setWorkspaceWidths(leftPx, centerPx, availW) {
+      const ws = $("workspace");
+      ws.style.setProperty("--left-w", `${leftPx}px`);
+      ws.style.setProperty("--center-w", `${centerPx}px`);
+      updateResizerAria(leftPx, centerPx, availW);
+    }
+
+    function applyPaneLayout() {
+      if (isMobileViewport()) return;
+      const { availW } = getWorkspaceMetrics();
+      if (availW <= 0) return;
+      const ratios = state.pdfWide
+        ? (state.wideCustomRatios || WIDE_RATIOS)
+        : (state.customRatios || DEFAULT_RATIOS);
+      const { left, center } = clampPaneWidths(availW * ratios.left, availW * ratios.center, availW);
+      setWorkspaceWidths(left, center, availW);
+      requestAnimationFrame(updateMonthsToggleVisibility);
+    }
+
+    function resetPaneLayout() {
+      state.pdfWide = false;
+      state.customRatios = null;
+      state.wideCustomRatios = null;
+      saveRatios(null);
+      $("workspace").classList.remove("pdf-wide");
+      const btn = $("btnPdfWide");
+      if (btn) {
+        btn.textContent = "PDF拡大";
+        btn.setAttribute("aria-pressed", "false");
+      }
+      applyPaneLayout();
+      showToast("ペイン幅を初期比率にリセットしました", "success");
+    }
+
+    function nudgeResizer(side, deltaPx) {
+      if (isMobileViewport()) return;
+      const { availW } = getWorkspaceMetrics();
+      if (availW <= 0) return;
+      const curLeft = $("paneSearch").getBoundingClientRect().width;
+      const curCenter = $("paneDetail").getBoundingClientRect().width;
+      const curRight = $("panePdf").getBoundingClientRect().width;
+      let nextLeft = curLeft;
+      let nextCenter = curCenter;
+      if (side === "left") {
+        const totalLC = curLeft + curCenter;
+        const maxL = Math.max(MIN_LEFT_PANE, totalLC - MIN_CENTER_PANE);
+        nextLeft = Math.round(Math.max(MIN_LEFT_PANE, Math.min(curLeft + deltaPx, maxL)));
+        nextCenter = Math.round(totalLC - nextLeft);
+      } else {
+        const totalCR = curCenter + curRight;
+        const maxC = Math.max(MIN_CENTER_PANE, totalCR - MIN_RIGHT_PANE);
+        nextLeft = Math.round(curLeft);
+        nextCenter = Math.round(Math.max(MIN_CENTER_PANE, Math.min(curCenter + deltaPx, maxC)));
+      }
+      setWorkspaceWidths(nextLeft, nextCenter, availW);
+      const nextRatios = { left: nextLeft / availW, center: nextCenter / availW };
+      if (state.pdfWide) {
+        state.wideCustomRatios = nextRatios;
+      } else {
+        state.customRatios = nextRatios;
+        saveRatios(nextRatios);
+      }
+      requestAnimationFrame(updateMonthsToggleVisibility);
+    }
+
+    function attachResizer(resizerEl, side) {
+      if (!resizerEl) return;
+
+      resizerEl.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0 || isMobileViewport()) return;
+        ev.preventDefault();
+
+        const startX = ev.clientX;
+        const startLeft = $("paneSearch").getBoundingClientRect().width;
+        const startCenter = $("paneDetail").getBoundingClientRect().width;
+        const startRight = $("panePdf").getBoundingClientRect().width;
+        const availW = startLeft + startCenter + startRight;
+        let lastLeft = Math.round(startLeft);
+        let lastCenter = Math.round(startCenter);
+
+        document.body.classList.add("is-resizing");
+        resizerEl.classList.add("is-dragging");
+        try {
+          resizerEl.setPointerCapture(ev.pointerId);
+        } catch (_) {}
+
+        const onMove = (moveEv) => {
+          const dx = moveEv.clientX - startX;
+          if (side === "left") {
+            const totalLC = startLeft + startCenter;
+            const maxL = Math.max(MIN_LEFT_PANE, totalLC - MIN_CENTER_PANE);
+            lastLeft = Math.round(Math.max(MIN_LEFT_PANE, Math.min(startLeft + dx, maxL)));
+            lastCenter = Math.round(totalLC - lastLeft);
+          } else {
+            const totalCR = startCenter + startRight;
+            const maxC = Math.max(MIN_CENTER_PANE, totalCR - MIN_RIGHT_PANE);
+            lastLeft = Math.round(startLeft);
+            lastCenter = Math.round(Math.max(MIN_CENTER_PANE, Math.min(startCenter + dx, maxC)));
+          }
+          setWorkspaceWidths(lastLeft, lastCenter, availW);
+        };
+
+        const finish = () => {
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", finish);
+          window.removeEventListener("pointercancel", finish);
+          window.removeEventListener("blur", finish);
+          try {
+            if (resizerEl.hasPointerCapture(ev.pointerId)) {
+              resizerEl.releasePointerCapture(ev.pointerId);
+            }
+          } catch (_) {}
+          document.body.classList.remove("is-resizing");
+          resizerEl.classList.remove("is-dragging");
+
+          if (availW > 0) {
+            const ratios = { left: lastLeft / availW, center: lastCenter / availW };
+            if (state.pdfWide) {
+              state.wideCustomRatios = ratios;
+            } else {
+              state.customRatios = ratios;
+              saveRatios(ratios);
+            }
+          }
+          requestAnimationFrame(updateMonthsToggleVisibility);
+        };
+
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", finish);
+        window.addEventListener("pointercancel", finish);
+        window.addEventListener("blur", finish);
+      });
+
+      resizerEl.addEventListener("dblclick", (ev) => {
+        ev.preventDefault();
+        resetPaneLayout();
+      });
+
+      resizerEl.addEventListener("keydown", (ev) => {
+        if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+          ev.preventDefault();
+          const step = ev.shiftKey ? 50 : 20;
+          nudgeResizer(side, ev.key === "ArrowLeft" ? -step : step);
+        } else if (ev.key === "Home" || ev.key === "Enter") {
+          ev.preventDefault();
+          resetPaneLayout();
+        }
+      });
+    }
+
+    function updateMonthsToggleVisibility() {
+      const monthsBar = $("monthsBar");
+      const toggleRow = $("monthsToggleRow");
+      const toggleBtn = $("btnToggleMonths");
+      const hint = $("monthsCountHint");
+      if (!monthsBar || !toggleRow || !toggleBtn) return;
+
+      const totalMonths = state.patientData && state.patientData.receipts ? state.patientData.receipts.length : 0;
+      monthsBar.classList.toggle("expanded", state.monthsExpanded);
+      toggleBtn.setAttribute("aria-expanded", state.monthsExpanded ? "true" : "false");
+      toggleBtn.textContent = state.monthsExpanded ? "折りたたむ" : "月タブをすべて表示";
+
+      let needsToggle = false;
+      if (totalMonths > 0) {
+        if (!state.monthsExpanded) {
+          needsToggle = monthsBar.scrollHeight > monthsBar.clientHeight + 2;
+        } else {
+          monthsBar.classList.remove("expanded");
+          needsToggle = monthsBar.scrollHeight > monthsBar.clientHeight + 2;
+          monthsBar.classList.add("expanded");
+          if (!needsToggle) {
+            state.monthsExpanded = false;
+            monthsBar.classList.remove("expanded");
+            toggleBtn.setAttribute("aria-expanded", "false");
+            toggleBtn.textContent = "月タブをすべて表示";
+          }
+        }
+      }
+      toggleRow.classList.toggle("visible", needsToggle);
+      if (hint) {
+        hint.textContent = totalMonths > 0 ? `受診歴 全${totalMonths}ヶ月` : "";
+      }
+    }
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function calcAge(birthIso) {
+      if (!birthIso || !/^\d{4}-\d{2}-\d{2}$/.test(birthIso)) return "";
+      const [y, m, d] = birthIso.split("-").map(Number);
+      const now = new Date();
+      let age = now.getFullYear() - y;
+      const md = (now.getMonth() + 1) * 100 + now.getDate();
+      if (md < m * 100 + d) age -= 1;
+      return age >= 0 && age <= 130 ? `${age}歳` : "";
+    }
+
+    function normForHl(s) {
+      const nfkc = String(s ?? "").normalize("NFKC").toLowerCase();
+      let out = "";
+      for (const c of nfkc) {
+        const cp = c.codePointAt(0);
+        out += (cp >= 0x3041 && cp <= 0x3096) ? String.fromCodePoint(cp + 0x60) : c;
+      }
+      return out;
+    }
+
+    function highlightText(text, query) {
+      const raw = String(text ?? "").normalize("NFC");
+      const toks = [...new Set(
+        String(query ?? "").trim().split(/\s+/).map(normForHl).filter((t) => t.length >= 2)
+      )];
+      if (!toks.length || !raw) return esc(raw);
+
+      let normStr = "";
+      const origStarts = [];
+      const origEnds = [];
+      for (let i = 0; i < raw.length; ) {
+        const cp = raw.codePointAt(i);
+        const chLen = cp > 0xffff ? 2 : 1;
+        const normPiece = normForHl(raw.slice(i, i + chLen));
+        for (let j = 0; j < normPiece.length; j++) {
+          normStr += normPiece[j];
+          origStarts.push(i);
+          origEnds.push(i + chLen);
+        }
+        i += chLen;
+      }
+
+      const spans = [];
+      for (const tok of toks) {
+        let pos = 0;
+        while (pos < normStr.length) {
+          const idx = normStr.indexOf(tok, pos);
+          if (idx === -1) break;
+          spans.push([origStarts[idx], origEnds[idx + tok.length - 1]]);
+          pos = idx + tok.length;
+        }
+      }
+      if (!spans.length) return esc(raw);
+
+      spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const merged = [spans[0]];
+      for (let k = 1; k < spans.length; k++) {
+        const prev = merged[merged.length - 1];
+        if (spans[k][0] <= prev[1]) {
+          if (spans[k][1] > prev[1]) prev[1] = spans[k][1];
+        } else {
+          merged.push(spans[k]);
+        }
+      }
+
+      let out = "";
+      let cursor = 0;
+      for (const [s, e] of merged) {
+        if (s > cursor) out += esc(raw.slice(cursor, s));
+        out += '<mark class="hl">' + esc(raw.slice(s, e)) + '</mark>';
+        cursor = e;
+      }
+      if (cursor < raw.length) out += esc(raw.slice(cursor));
+      return out;
+    }
+
+    async function fetchJson(url) {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }
+
+    async function loadStats() {
+      try {
+        const data = await fetchJson("/api/stats");
+        state.stats = data;
+        const m = data.meta || {};
+        const kFiles = Number(m.total_karte_files || 0);
+        const kLabel = kFiles > 0 ? ` / 2号 ${kFiles.toLocaleString()}` : "";
+        $("corpusStats").textContent = `${m.total_months || "?"}ヶ月 / レセ ${Number(m.total_files || 0).toLocaleString()}${kLabel} / ${Number(m.total_patients || 0).toLocaleString()}名`;
+
+        const prevMonth = monthSelect.value;
+        monthSelect.innerHTML = '<option value="">全期間</option>';
+        const seenMonths = new Set();
+        const combined = [];
+        for (const row of data.months || []) {
+          seenMonths.add(row.sryym);
+          combined.push({
+            sryym: row.sryym,
+            sryym_sort: Number(row.sryym_sort || 0),
+            label: `${row.sryym} (${row.file_count}名)`,
+          });
+        }
+        for (const krow of data.karte_months || []) {
+          if (!seenMonths.has(krow.sryym)) {
+            seenMonths.add(krow.sryym);
+            combined.push({
+              sryym: krow.sryym,
+              sryym_sort: Number(krow.sryym_sort || 0),
+              label: `${krow.sryym} (2号のみ ${krow.patient_count}名)`,
+            });
+          }
+        }
+        combined.sort((a, b) => b.sryym_sort - a.sryym_sort);
+        for (const c of combined) {
+          const opt = document.createElement("option");
+          opt.value = c.sryym;
+          opt.textContent = c.label;
+          monthSelect.appendChild(opt);
+        }
+        monthSelect.value = prevMonth;
+
+        const lanBox = $("lanUrlList");
+        lanBox.innerHTML = "";
+        for (const url of data.lan_urls || []) {
+          const row = document.createElement("div");
+          row.className = "url-row";
+          const div = document.createElement("div");
+          div.className = "url-box";
+          div.textContent = url;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-mini";
+          btn.textContent = "コピー";
+          btn.addEventListener("click", () => copyTextToClipboard(url, btn, "コピー"));
+          row.appendChild(div);
+          row.appendChild(btn);
+          lanBox.appendChild(row);
+        }
+      } catch (err) {
+        $("corpusStats").textContent = "統計取得エラー";
+      }
+    }
+
+    async function runSearch(autoSelectFirst = false) {
+      const seq = ++state.searchSeq;
+      const params = new URLSearchParams({
+        q: state.q,
+        mode: state.mode,
+        month: state.month,
+        limit: "100",
+      });
+      try {
+        const data = await fetchJson(`/api/search?${params.toString()}`);
+        if (seq !== state.searchSeq) return;
+        state.results = data.results || [];
+        resultCount.textContent = data.total > data.returned
+          ? `${data.total.toLocaleString()}名ヒット（上位${data.returned}名表示）`
+          : `${data.total.toLocaleString()}名ヒット`;
+        searchLatency.textContent = `${data.elapsed_ms} ms`;
+        renderPatientList();
+
+        if (autoSelectFirst && state.results.length > 0 && !state.selectedPtNum) {
+          selectPatient(state.results[0].pt_num, state.results[0].focus_sryym);
+        }
+      } catch (err) {
+        if (seq !== state.searchSeq) return;
+        resultCount.textContent = `検索エラー: ${err.message}`;
+      }
+    }
+
+    function renderPatientList() {
+      patientList.innerHTML = "";
+      if (!state.results.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "該当する患者・レセプトが見つかりませんでした。";
+        patientList.appendChild(empty);
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      for (const item of state.results) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "patient-card" + (item.pt_num === state.selectedPtNum ? " active" : "");
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", item.pt_num === state.selectedPtNum ? "true" : "false");
+        btn.dataset.ptNum = item.pt_num;
+
+        const age = calcAge(item.birth_iso);
+        const birthDisp = item.birth_iso
+          ? `${item.birth_raw} (${item.birth_iso})`
+          : (item.birth_raw || "");
+        const rxSnippetHtml = (item.matched_lines && item.matched_lines.length)
+          ? `<div class="pc-snippet">${highlightText(item.matched_lines[0], state.q)}</div>`
+          : (item.diag_preview && item.diag_preview.length
+              ? `<div style="font-size:11.5px; color:var(--text-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;">${esc(item.diag_preview.join(" / "))}</div>`
+              : "");
+        const k2SnippetHtml = item.karte_snippet
+          ? `<div class="pc-snippet-k2">📄 ${highlightText(item.karte_snippet, state.q)}</div>`
+          : "";
+
+        const hitMonthsHtml = (item.matched_months && item.matched_months.length && state.q.trim())
+          ? `<div class="pc-hit-months">一致月: ${esc(item.matched_months.slice(0, 5).join(", "))}${item.matched_months.length > 5 ? " 他" : ""}</div>`
+          : "";
+
+        const kCount = Number(item.karte_count || 0);
+        const k2BadgesHtml = [
+          !item.has_receipt ? '<span class="pc-badge-k2only">2号のみ</span>' : "",
+          kCount > 0 ? `<span class="pc-badge-k2">2号 ${kCount}件</span>` : "",
+        ].filter(Boolean).join("");
+        const visitMeta = item.has_receipt
+          ? `${esc(item.last_sryym)} / ${item.visit_count}ヶ月`
+          : (item.last_karte_date ? `最終 ${esc(item.last_karte_date)}` : esc(item.last_sryym || ""));
+
+        btn.innerHTML = `
+          <div class="pc-top">
+            <div class="pc-name-wrap">
+              <span class="pc-id">${esc(item.pt_num)}</span>
+              <span class="pc-name">${esc(item.name_kanji)}</span>
+            </div>
+            <div class="pc-badges">
+              ${k2BadgesHtml}
+              <span class="pc-visits">${visitMeta}</span>
+            </div>
+          </div>
+          <div class="pc-sub">
+            <span>${esc(item.name_kana)}</span>
+            <span>${esc(birthDisp)} ${esc(item.sex)}${age ? "・" + esc(age) : ""}</span>
+          </div>
+          ${hitMonthsHtml}
+          ${k2SnippetHtml}
+          ${rxSnippetHtml}
+        `;
+        btn.addEventListener("click", () => {
+          selectPatient(item.pt_num, item.focus_sryym);
+          if (isMobileViewport()) switchMobilePane("paneDetail");
+        });
+        frag.appendChild(btn);
+      }
+      patientList.appendChild(frag);
+    }
+
+    async function selectPatient(ptNum, preferredSryym = null) {
+      const isDifferentPatient = state.selectedPtNum !== ptNum;
+      state.selectedPtNum = ptNum;
+      if (isDifferentPatient) {
+        state.monthsExpanded = false;
+        state.selectedKarteKey = null;
+        state.karteMonthFilter = "";
+        state.karteTextFilter = "";
+        state.expandedKarteKeys = new Set();
+        if ($("k2TextFilter")) $("k2TextFilter").value = "";
+      }
+      document.querySelectorAll(".patient-card").forEach((el) => {
+        const isCur = el.dataset.ptNum === ptNum;
+        el.classList.toggle("active", isCur);
+        el.setAttribute("aria-selected", isCur ? "true" : "false");
+      });
+
+      try {
+        const data = await fetchJson(`/api/patient/${encodeURIComponent(ptNum)}`);
+        if (state.selectedPtNum !== ptNum) return;
+        state.patientData = data;
+
+        const recs = data.receipts || [];
+        const k2 = data.karte2 || [];
+
+        let targetMonth = recs.length ? recs[0].sryym : null;
+        if (preferredSryym && recs.some((r) => r.sryym === preferredSryym)) {
+          targetMonth = preferredSryym;
+        } else if (state.month && recs.some((r) => r.sryym === state.month)) {
+          targetMonth = state.month;
+        }
+        state.selectedSryym = targetMonth;
+
+        // 2号用紙の初期選択
+        let targetKarte = k2.length ? k2[0] : null;
+        const mFilter = preferredSryym || state.month || "";
+        if (mFilter) {
+          const mHit = k2.find((k) => k.visit_sryym === mFilter);
+          if (mHit) targetKarte = mHit;
+        }
+        state.selectedKarteKey = targetKarte ? targetKarte.doc_key : null;
+
+        // 初期タブ・初期PDF種別の決定
+        if (recs.length === 0 && k2.length > 0) {
+          state.detailTab = "karte2";
+          state.activePdfKind = "karte2";
+        } else if (state.mode === "karte" && k2.length > 0) {
+          state.detailTab = "karte2";
+          state.activePdfKind = "karte2";
+        } else {
+          state.detailTab = "receipt";
+          state.activePdfKind = recs.length > 0 ? "receipt" : (k2.length > 0 ? "karte2" : null);
+        }
+
+        renderDetail();
+        renderPdf();
+      } catch (err) {
+        $("detailEmpty").style.display = "flex";
+        $("detailEmpty").textContent = `患者データの取得に失敗しました: ${err.message}`;
+        $("detailContent").style.display = "none";
+      }
+    }
+
+    function updateDetailTabsUi() {
+      const data = state.patientData;
+      const recs = data ? (data.receipts || []) : [];
+      const k2 = data ? (data.karte2 || []) : [];
+      const tabR = $("tabReceipt");
+      const tabK = $("tabKarte2");
+      if (tabR) {
+        tabR.textContent = `レセプト（処方・病名 ${recs.length}ヶ月）`;
+        tabR.setAttribute("aria-pressed", state.detailTab === "receipt" ? "true" : "false");
+      }
+      if (tabK) {
+        tabK.textContent = `カルテ2号用紙（${k2.length}件）`;
+        tabK.setAttribute("aria-pressed", state.detailTab === "karte2" ? "true" : "false");
+      }
+      $("receiptPanel").style.display = state.detailTab === "receipt" ? "flex" : "none";
+      $("karte2Panel").style.display = state.detailTab === "karte2" ? "flex" : "none";
+      $("btnTimelineMode").style.display = (state.detailTab === "receipt" && recs.length > 0) ? "inline-flex" : "none";
+    }
+
+    function renderDetail() {
+      const data = state.patientData;
+      if (!data || !data.patient) return;
+      const p = data.patient;
+      const recs = data.receipts || [];
+      const k2 = data.karte2 || [];
+
+      $("detailEmpty").style.display = "none";
+      $("detailContent").style.display = "flex";
+
+      $("ptKana").textContent = p.name_kana || "";
+      $("ptId").textContent = p.pt_num;
+      $("ptName").textContent = p.name_kanji;
+      const age = calcAge(p.birth_iso);
+      const birthHtml = p.birth_raw
+        ? `<span>生年月日: <strong>${esc(p.birth_raw)}</strong> (${esc(p.birth_iso)}${age ? ` / ${esc(age)}` : ""})</span>`
+        : `<span>生年月日: <strong>レセプト未収録（カルテ2号のみ）</strong></span>`;
+      const sexHtml = p.sex ? `<span>性別: <strong>${esc(p.sex)}</strong></span>` : "";
+      const recHistHtml = recs.length
+        ? `<span>レセプト: <strong>${esc(p.first_sryym)} 〜 ${esc(p.last_sryym)}</strong> (${p.visit_count}ヶ月・全${p.total_pages}頁)</span>`
+        : `<span>レセプト: <strong>なし</strong></span>`;
+      const k2HistHtml = k2.length
+        ? `<span>カルテ2号: <strong>${esc(p.first_karte_date || "?")} 〜 ${esc(p.last_karte_date || "?")}</strong> (${k2.length}件)</span>`
+        : `<span>カルテ2号: <strong>なし</strong></span>`;
+      $("ptDemo").innerHTML = `${birthHtml}${sexHtml}${recHistHtml}${k2HistHtml}`;
+
+      updateDetailTabsUi();
+      if (state.detailTab === "karte2") {
+        renderKarte2View();
+        return;
+      }
+
+      const monthsBar = $("monthsBar");
+      monthsBar.innerHTML = "";
+      let activeChip = null;
+      for (const r of recs) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        const isActive = r.sryym === state.selectedSryym;
+        chip.className = "month-chip" + (isActive ? " active" : "");
+        chip.dataset.sryym = r.sryym;
+        chip.innerHTML = `
+          ${r.has_rx ? '<span class="rx-dot" title="院外処方あり"></span>' : ""}
+          <span>${esc(r.sryym)}</span>
+        `;
+        chip.addEventListener("click", () => {
+          state.selectedSryym = r.sryym;
+          state.activePdfKind = "receipt";
+          if (state.timelineMode) {
+            state.timelineMode = false;
+            $("btnTimelineMode").setAttribute("aria-pressed", "false");
+          }
+          renderDetail();
+          renderPdf();
+        });
+        if (isActive) activeChip = chip;
+        monthsBar.appendChild(chip);
+      }
+      updateMonthsToggleVisibility();
+      requestAnimationFrame(() => {
+        updateMonthsToggleVisibility();
+        if (activeChip && typeof activeChip.scrollIntoView === "function") {
+          activeChip.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      });
+
+      const body = $("detailBody");
+      body.innerHTML = "";
+
+      if (!recs.length) {
+        const emptyRec = document.createElement("div");
+        emptyRec.className = "empty-state";
+        emptyRec.innerHTML = `
+          <strong>この患者の点検用レセプトはまだ収録されていません</strong>
+          <span>「カルテ2号用紙」タブから電子カルテ出力PDFを確認できます。</span>
+        `;
+        body.appendChild(emptyRec);
+        return;
+      }
+
+      if (state.timelineMode) {
+        for (const r of recs) {
+          const blk = document.createElement("div");
+          blk.className = "timeline-block";
+          const rxCount = r.prescriptions.length;
+          blk.innerHTML = `
+            <div class="timeline-hdr">
+              <span>${esc(r.sryym)} （${r.page_count}頁・処方 ${rxCount}項目）</span>
+              <div class="timeline-hdr-actions">
+                <span class="timeline-pdf-hint">クリックでPDF表示</span>
+                <button type="button" class="btn-mini js-copy-timeline-rx">処方をコピー</button>
+              </div>
+            </div>
+          `;
+          const hdrEl = blk.querySelector(".timeline-hdr");
+          hdrEl.addEventListener("click", (ev) => {
+            if (ev.target && ev.target.closest && ev.target.closest("button")) return;
+            state.selectedSryym = r.sryym;
+            state.activePdfKind = "receipt";
+            renderPdf();
+            monthsBar.querySelectorAll(".month-chip").forEach((c) => {
+              c.classList.toggle("active", c.dataset.sryym === r.sryym);
+            });
+            if (isMobileViewport()) switchMobilePane("panePdf");
+          });
+          wireCopyButton(
+            blk.querySelector(".js-copy-timeline-rx"),
+            r.prescriptions,
+            () => `${p.pt_num} ${p.name_kanji} (${r.sryym})\n` + r.prescriptions.join("\n"),
+            "処方をコピー",
+            "コピー対象の処方薬がありません"
+          );
+
+          const ul = document.createElement("ul");
+          ul.className = "item-list";
+          if (rxCount > 0) {
+            for (const rx of r.prescriptions) {
+              const li = document.createElement("li");
+              li.className = "item-li rx-item";
+              li.innerHTML = highlightText(rx, state.q);
+              ul.appendChild(li);
+            }
+          } else {
+            const li = document.createElement("li");
+            li.className = "item-li";
+            li.style.color = "var(--text-soft)";
+            li.textContent = "院外処方薬（０×）の記載なし";
+            ul.appendChild(li);
+          }
+          blk.appendChild(ul);
+          body.appendChild(blk);
+        }
+        return;
+      }
+
+      const rec = recs.find((r) => r.sryym === state.selectedSryym) || recs[0];
+      if (!rec) return;
+
+      // 0. 同月のカルテ2号用紙クイックアクセス
+      const monthK2 = k2.filter((k) => k.visit_sryym === rec.sryym);
+      if (monthK2.length > 0) {
+        const qb = document.createElement("div");
+        qb.className = "k2-quickbar";
+        qb.innerHTML = `
+          <div class="k2-quickbar-hdr">
+            <span>📄 ${esc(rec.sryym)} のカルテ2号用紙（${monthK2.length}件）</span>
+            <button type="button" class="btn-mini js-goto-k2">2号用紙タブで全件を見る</button>
+          </div>
+          <div class="k2-quick-chips"></div>
+        `;
+        qb.querySelector(".js-goto-k2").addEventListener("click", () => {
+          state.detailTab = "karte2";
+          state.karteMonthFilter = monthK2[0].visit_date ? monthK2[0].visit_date.slice(0, 7) : "";
+          renderDetail();
+        });
+        const chipWrap = qb.querySelector(".k2-quick-chips");
+        for (const k of monthK2) {
+          const cb = document.createElement("button");
+          cb.type = "button";
+          const isCurK2 = state.activePdfKind === "karte2" && state.selectedKarteKey === k.doc_key;
+          cb.className = "k2-chip" + (isCurK2 ? " active" : "");
+          const seqTag = k.seq > 0 ? ` (#${k.seq})` : "";
+          cb.textContent = `${k.visit_date || "日付不明"}${seqTag}${k.page_count ? ` (${k.page_count}頁)` : ""}`;
+          cb.addEventListener("click", () => {
+            state.selectedKarteKey = k.doc_key;
+            state.activePdfKind = "karte2";
+            renderDetail();
+            renderPdf();
+            if (isMobileViewport()) switchMobilePane("panePdf");
+          });
+          chipWrap.appendChild(cb);
+        }
+        body.appendChild(qb);
+      }
+
+      // 1. 院外処方薬一覧
+      const rxCard = document.createElement("div");
+      rxCard.className = "section-card rx-card";
+      rxCard.innerHTML = `
+        <div class="section-hdr">
+          <span>💊 院外処方薬一覧 — ${esc(rec.sryym)}（${rec.prescriptions.length}件）</span>
+          <button type="button" class="btn-mini" id="btnCopyRx">処方をコピー</button>
+        </div>
+      `;
+      if (rec.prescriptions.length) {
+        const ul = document.createElement("ul");
+        ul.className = "item-list";
+        for (const rx of rec.prescriptions) {
+          const li = document.createElement("li");
+          li.className = "item-li rx-item";
+          li.innerHTML = highlightText(rx, state.q);
+          ul.appendChild(li);
+        }
+        rxCard.appendChild(ul);
+      } else {
+        const pEmpty = document.createElement("div");
+        pEmpty.style.padding = "10px 12px";
+        pEmpty.style.fontSize = "13px";
+        pEmpty.style.color = "var(--text-muted)";
+        pEmpty.textContent = "この月の点検用レセプトには院外処方薬（０×）の記載がありません。";
+        rxCard.appendChild(pEmpty);
+      }
+      wireCopyButton(
+        rxCard.querySelector("#btnCopyRx"),
+        rec.prescriptions,
+        () => `${p.pt_num} ${p.name_kanji} (${rec.sryym})\n` + rec.prescriptions.join("\n"),
+        "処方をコピー",
+        "コピー対象の処方薬がありません"
+      );
+      body.appendChild(rxCard);
+
+      // 2. 傷病名一覧
+      const diagCard = document.createElement("div");
+      diagCard.className = "section-card diag-card";
+      diagCard.innerHTML = `
+        <div class="section-hdr">
+          <span>🩺 傷病名一覧（${rec.diagnoses.length}件）</span>
+          <button type="button" class="btn-mini" id="btnCopyDiag">傷病名をコピー</button>
+        </div>
+      `;
+      if (rec.diagnoses.length) {
+        const wrap = document.createElement("div");
+        wrap.className = "diag-grid";
+        for (const d of rec.diagnoses) {
+          const span = document.createElement("span");
+          span.className = "diag-pill";
+          span.innerHTML = highlightText(d, state.q);
+          wrap.appendChild(span);
+        }
+        diagCard.appendChild(wrap);
+      } else {
+        const dEmpty = document.createElement("div");
+        dEmpty.style.padding = "10px 12px";
+        dEmpty.style.fontSize = "13px";
+        dEmpty.style.color = "var(--text-muted)";
+        dEmpty.textContent = "対象の傷病名記載なし";
+        diagCard.appendChild(dEmpty);
+      }
+      wireCopyButton(
+        diagCard.querySelector("#btnCopyDiag"),
+        rec.diagnoses,
+        () => `${p.pt_num} ${p.name_kanji} (${rec.sryym}) 傷病名\n` + rec.diagnoses.join("\n"),
+        "傷病名をコピー",
+        "コピー対象の傷病名がありません"
+      );
+      body.appendChild(diagCard);
+
+      // 3. 診療・検査・管理料
+      const clinCard = document.createElement("div");
+      clinCard.className = "section-card";
+      clinCard.innerHTML = `
+        <div class="section-hdr">
+          <span>📋 診療・検査・指導管理料等（${rec.clinical_items.length}件）</span>
+          <button type="button" class="btn-mini" id="btnCopyClin">項目をコピー</button>
+        </div>
+      `;
+      const clinUl = document.createElement("ul");
+      clinUl.className = "item-list";
+      if (rec.clinical_items.length) {
+        for (const c of rec.clinical_items) {
+          const li = document.createElement("li");
+          li.className = "item-li";
+          li.innerHTML = highlightText(c, state.q);
+          clinUl.appendChild(li);
+        }
+      } else {
+        const li = document.createElement("li");
+        li.className = "item-li";
+        li.textContent = "記載なし";
+        clinUl.appendChild(li);
+      }
+      wireCopyButton(
+        clinCard.querySelector("#btnCopyClin"),
+        rec.clinical_items,
+        () => `${p.pt_num} ${p.name_kanji} (${rec.sryym}) 診療項目\n` + rec.clinical_items.join("\n"),
+        "項目をコピー",
+        "コピー対象の診療項目がありません"
+      );
+      clinCard.appendChild(clinUl);
+      body.appendChild(clinCard);
+    }
+
+    function getFilteredKarte2List() {
+      const data = state.patientData;
+      const k2 = data ? (data.karte2 || []) : [];
+      const mFilt = state.karteMonthFilter;
+      const qFilt = normForHl(state.karteTextFilter.trim());
+      return k2.filter((k) => {
+        if (mFilt && (!k.visit_date || !k.visit_date.startsWith(mFilt))) {
+          return false;
+        }
+        if (qFilt) {
+          const hay = normForHl(`${k.visit_date} ${k.visit_sryym} ${k.body_preview || ""}`);
+          const toks = qFilt.split(/\s+/).filter(Boolean);
+          if (!toks.every((t) => hay.includes(t))) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderKarte2View() {
+      const data = state.patientData;
+      if (!data || !data.patient) return;
+      const p = data.patient;
+      const k2All = data.karte2 || [];
+
+      const sel = $("k2MonthFilter");
+      const monthCounts = new Map();
+      const monthWareki = new Map();
+      for (const k of k2All) {
+        if (k.visit_date && k.visit_date.length >= 7) {
+          const ym = k.visit_date.slice(0, 7);
+          monthCounts.set(ym, (monthCounts.get(ym) || 0) + 1);
+          if (k.visit_sryym) monthWareki.set(ym, k.visit_sryym);
+        }
+      }
+      sel.innerHTML = `<option value="">すべての年月 (${k2All.length}件)</option>`;
+      for (const ym of [...monthCounts.keys()].sort().reverse()) {
+        const opt = document.createElement("option");
+        opt.value = ym;
+        const w = monthWareki.get(ym) ? ` (${monthWareki.get(ym)})` : "";
+        opt.textContent = `${ym}${w} - ${monthCounts.get(ym)}件`;
+        sel.appendChild(opt);
+      }
+      if (state.karteMonthFilter && monthCounts.has(state.karteMonthFilter)) {
+        sel.value = state.karteMonthFilter;
+      } else {
+        state.karteMonthFilter = "";
+        sel.value = "";
+      }
+
+      const filtered = getFilteredKarte2List();
+      $("k2FilterCount").textContent = `${filtered.length} / ${k2All.length}件表示`;
+
+      const kBody = $("karte2Body");
+      kBody.innerHTML = "";
+
+      if (!k2All.length) {
+        const emp = document.createElement("div");
+        emp.className = "empty-state";
+        emp.innerHTML = `
+          <strong>この患者のカルテ2号用紙PDFはありません</strong>
+          <span>過去2年分〜以降の電子カルテ終了時自動出力分が対象です。</span>
+        `;
+        kBody.appendChild(emp);
+        return;
+      }
+
+      if (!filtered.length) {
+        const emp = document.createElement("div");
+        emp.className = "empty-state";
+        emp.textContent = "条件に一致するカルテ2号用紙がありません。";
+        kBody.appendChild(emp);
+        return;
+      }
+
+      const hlQuery = [state.q, state.karteTextFilter].filter(Boolean).join(" ");
+      const hlNormToks = hlQuery.trim().split(/\s+/).map(normForHl).filter((t) => t.length >= 2);
+      const frag = document.createDocumentFragment();
+      const maxRender = 200;
+      const slice = filtered.slice(0, maxRender);
+
+      for (const k of slice) {
+        const card = document.createElement("div");
+        const isActive = state.activePdfKind === "karte2" && state.selectedKarteKey === k.doc_key;
+        card.className = "k2-card" + (isActive ? " active" : "");
+        card.dataset.docKey = k.doc_key;
+
+        const seqTag = k.seq > 0 ? ` #${k.seq}` : "";
+        const pageTag = k.page_count > 0 ? `${k.page_count}頁` : "PDF";
+        const srcTag = k.source === "live"
+          ? `<span class="k2-meta-tag is-live" title="共有フォルダの最新版を直接参照">共有(最新)</span>`
+          : `<span class="k2-meta-tag">ローカル</span>`;
+        const unindexedTag = k.is_live_newer
+          ? `<span class="k2-meta-tag is-live">未インデックス新着</span>`
+          : "";
+
+        const bodyRaw = k.body_preview || "";
+        const hasSearchHit = hlNormToks.length > 0 && hlNormToks.some((t) => normForHl(bodyRaw).includes(t));
+        const isExpanded = state.expandedKarteKeys.has(k.doc_key) || hasSearchHit;
+
+        card.innerHTML = `
+          <div class="k2-card-hdr">
+            <div class="k2-date-wrap">
+              <span class="k2-date">${esc(k.visit_date || "日付不明")}${esc(seqTag)}</span>
+              ${k.visit_sryym ? `<span class="k2-meta-tag">${esc(k.visit_sryym)}</span>` : ""}
+              <span class="k2-meta-tag">${esc(pageTag)}</span>
+              ${srcTag}
+              ${unindexedTag}
+            </div>
+            <div class="k2-card-actions">
+              <button type="button" class="btn-mini js-k2-expand">${isExpanded ? "折りたたむ" : "全文表示"}</button>
+              <button type="button" class="btn-mini js-k2-copy">コピー</button>
+              <button type="button" class="btn-mini js-k2-pdf" style="border-color:var(--accent); color:var(--accent);">PDF表示</button>
+            </div>
+          </div>
+        `;
+
+        const hdr = card.querySelector(".k2-card-hdr");
+        hdr.addEventListener("click", (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest("button")) return;
+          state.selectedKarteKey = k.doc_key;
+          state.activePdfKind = "karte2";
+          renderKarte2View();
+          renderPdf();
+          if (isMobileViewport()) switchMobilePane("panePdf");
+        });
+
+        card.querySelector(".js-k2-pdf").addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          state.selectedKarteKey = k.doc_key;
+          state.activePdfKind = "karte2";
+          renderKarte2View();
+          renderPdf();
+          if (isMobileViewport()) switchMobilePane("panePdf");
+        });
+
+        const expBtn = card.querySelector(".js-k2-expand");
+        const bodyEl = document.createElement("pre");
+        bodyEl.className = "k2-body-text" + (isExpanded ? "" : " k2-body-collapsed");
+        if (bodyRaw) {
+          bodyEl.innerHTML = highlightText(bodyRaw, hlQuery) + (k.body_truncated ? "\n…（全文は右ペインのPDFをご覧ください）" : "");
+        } else {
+          bodyEl.style.color = "var(--text-soft)";
+          bodyEl.textContent = "（未インデックスの新着PDFです。クリックまたは「PDF表示」で原本PDFを確認できます）";
+          expBtn.style.display = "none";
+        }
+        expBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (state.expandedKarteKeys.has(k.doc_key)) {
+            state.expandedKarteKeys.delete(k.doc_key);
+          } else {
+            state.expandedKarteKeys.add(k.doc_key);
+          }
+          const nowExp = state.expandedKarteKeys.has(k.doc_key);
+          bodyEl.classList.toggle("k2-body-collapsed", !nowExp);
+          expBtn.textContent = nowExp ? "折りたたむ" : "全文表示";
+        });
+
+        wireCopyButton(
+          card.querySelector(".js-k2-copy"),
+          bodyRaw ? [bodyRaw] : [],
+          () => `${p.pt_num} ${p.name_kanji} (${k.visit_date} カルテ2号)\n` + bodyRaw,
+          "コピー",
+          "コピー対象のテキストがありません"
+        );
+
+        card.appendChild(bodyEl);
+        frag.appendChild(card);
+      }
+
+      if (filtered.length > maxRender) {
+        const notice = document.createElement("div");
+        notice.style.cssText = "padding:10px 12px; font-size:12px; color:var(--text-soft); text-align:center;";
+        notice.textContent = `全${filtered.length}件中、最新の${maxRender}件を表示しています。年月またはキーワードで絞り込んでください。`;
+        frag.appendChild(notice);
+      }
+      kBody.appendChild(frag);
+    }
+
+    function renderPdf() {
+      const data = state.patientData;
+      const recs = data ? (data.receipts || []) : [];
+      const k2 = data ? (data.karte2 || []) : [];
+      const badge = $("pdfKindBadge");
+
+      let pdfUrl = "";
+      let titleText = "PDF未選択";
+      let kindLabel = "";
+      let kindClass = "";
+
+      if (state.activePdfKind === "karte2" && k2.length) {
+        const kRec = k2.find((k) => k.doc_key === state.selectedKarteKey) || k2[0];
+        if (kRec) {
+          state.selectedKarteKey = kRec.doc_key;
+          pdfUrl = kRec.pdf_url;
+          const seqTag = kRec.seq > 0 ? ` #${kRec.seq}` : "";
+          const pgTag = kRec.page_count > 0 ? ` (${kRec.page_count}頁)` : "";
+          titleText = `${kRec.visit_date || "カルテ2号"}${seqTag}${pgTag}`;
+          kindLabel = "カルテ2号";
+          kindClass = "is-karte2";
+        }
+      }
+
+      if (!pdfUrl && recs.length) {
+        const rec = recs.find((r) => r.sryym === state.selectedSryym) || recs[0];
+        if (rec) {
+          state.activePdfKind = "receipt";
+          pdfUrl = rec.pdf_url;
+          titleText = `${rec.filename} (${rec.page_count}頁)`;
+          kindLabel = "レセプト";
+          kindClass = "is-receipt";
+        }
+      }
+
+      if (!pdfUrl && k2.length) {
+        const kRec = k2.find((k) => k.doc_key === state.selectedKarteKey) || k2[0];
+        if (kRec) {
+          state.activePdfKind = "karte2";
+          state.selectedKarteKey = kRec.doc_key;
+          pdfUrl = kRec.pdf_url;
+          const pgTag = kRec.page_count > 0 ? ` (${kRec.page_count}頁)` : "";
+          titleText = `${kRec.visit_date || "カルテ2号"}${pgTag}`;
+          kindLabel = "カルテ2号";
+          kindClass = "is-karte2";
+        }
+      }
+
+      if (!pdfUrl) {
+        $("pdfTitle").textContent = "PDF未選択";
+        badge.style.display = "none";
+        $("pdfEmpty").style.display = "flex";
+        $("pdfFrame").style.display = "none";
+        $("btnOpenPdf").style.display = "none";
+        $("btnPrintPdf").style.display = "none";
+        return;
+      }
+
+      badge.textContent = kindLabel;
+      badge.className = "pdf-kind-badge " + kindClass;
+      badge.style.display = "inline-flex";
+      $("pdfTitle").textContent = titleText;
+      $("pdfEmpty").style.display = "none";
+      const frame = $("pdfFrame");
+      frame.style.display = "block";
+      if (frame.getAttribute("src") !== pdfUrl) {
+        frame.src = pdfUrl;
+      }
+      const openBtn = $("btnOpenPdf");
+      openBtn.href = pdfUrl;
+      openBtn.style.display = "inline-flex";
+      $("btnPrintPdf").style.display = "inline-flex";
+    }
+
+    function switchMobilePane(paneId) {
+      document.querySelectorAll(".pane").forEach((p) => {
+        p.classList.toggle("mobile-active", p.id === paneId);
+      });
+      document.querySelectorAll(".mobile-tab").forEach((t) => {
+        t.setAttribute("aria-selected", t.dataset.pane === paneId ? "true" : "false");
+      });
+    }
+
+    // Event wiring
+    let debounceTimer = null;
+    searchInput.addEventListener("input", () => {
+      state.q = searchInput.value;
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => runSearch(false), 120);
+    });
+
+    $("btnClear").addEventListener("click", () => {
+      searchInput.value = "";
+      state.q = "";
+      runSearch(false);
+      searchInput.focus();
+    });
+
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.mode = btn.dataset.mode;
+        document.querySelectorAll(".mode-btn").forEach((b) => {
+          b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+        });
+        runSearch(false);
+      });
+    });
+
+    monthSelect.addEventListener("change", () => {
+      state.month = monthSelect.value;
+      runSearch(false);
+    });
+
+    $("btnTimelineMode").addEventListener("click", () => {
+      state.timelineMode = !state.timelineMode;
+      $("btnTimelineMode").setAttribute("aria-pressed", state.timelineMode ? "true" : "false");
+      renderDetail();
+    });
+
+    $("tabReceipt").addEventListener("click", () => {
+      state.detailTab = "receipt";
+      const recs = state.patientData ? (state.patientData.receipts || []) : [];
+      if (recs.length) state.activePdfKind = "receipt";
+      renderDetail();
+      renderPdf();
+    });
+
+    $("tabKarte2").addEventListener("click", () => {
+      state.detailTab = "karte2";
+      const k2 = state.patientData ? (state.patientData.karte2 || []) : [];
+      if (k2.length) state.activePdfKind = "karte2";
+      renderDetail();
+      renderPdf();
+    });
+
+    $("k2MonthFilter").addEventListener("change", () => {
+      state.karteMonthFilter = $("k2MonthFilter").value;
+      renderKarte2View();
+    });
+
+    let k2FilterTimer = null;
+    $("k2TextFilter").addEventListener("input", () => {
+      state.karteTextFilter = $("k2TextFilter").value;
+      clearTimeout(k2FilterTimer);
+      k2FilterTimer = setTimeout(() => renderKarte2View(), 100);
+    });
+
+    $("btnToggleMonths").addEventListener("click", () => {
+      state.monthsExpanded = !state.monthsExpanded;
+      updateMonthsToggleVisibility();
+    });
+
+    $("btnPdfWide").addEventListener("click", () => {
+      state.pdfWide = !state.pdfWide;
+      $("workspace").classList.toggle("pdf-wide", state.pdfWide);
+      const btn = $("btnPdfWide");
+      btn.textContent = state.pdfWide ? "標準幅に戻す" : "PDF拡大";
+      btn.setAttribute("aria-pressed", state.pdfWide ? "true" : "false");
+      applyPaneLayout();
+    });
+
+    $("btnPrintPdf").addEventListener("click", () => {
+      const frame = $("pdfFrame");
+      if (frame && frame.contentWindow) {
+        try {
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+          return;
+        } catch (_) {}
+      }
+      const href = $("btnOpenPdf").getAttribute("href");
+      if (href && href !== "#") window.open(href, "_blank", "noopener");
+    });
+
+    document.querySelectorAll(".mobile-tab").forEach((tab) => {
+      tab.addEventListener("click", () => switchMobilePane(tab.dataset.pane));
+    });
+
+    const helpDialog = $("helpDialog");
+    $("btnHelp").addEventListener("click", () => helpDialog.showModal());
+    $("btnCloseHelp").addEventListener("click", () => helpDialog.close());
+    helpDialog.addEventListener("click", (ev) => {
+      if (ev.target === helpDialog) helpDialog.close();
+    });
+
+    attachResizer($("resizerLeft"), "left");
+    attachResizer($("resizerRight"), "right");
+    window.addEventListener("resize", () => {
+      applyPaneLayout();
+      if (!isMobileViewport()) {
+        requestAnimationFrame(updateMonthsToggleVisibility);
+      }
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener("keydown", (ev) => {
+      if (ev.target === searchInput) {
+        if (ev.key === "Escape") {
+          searchInput.value = "";
+          state.q = "";
+          runSearch(false);
+        } else if (ev.key === "Enter" && state.results.length > 0) {
+          selectPatient(state.results[0].pt_num, state.results[0].focus_sryym);
+        }
+        return;
+      }
+      if (
+        ev.target.tagName === "INPUT" ||
+        ev.target.tagName === "SELECT" ||
+        ev.target.tagName === "TEXTAREA" ||
+        (ev.target.getAttribute && ev.target.getAttribute("role") === "separator")
+      ) {
+        return;
+      }
+      if (ev.key === "/") {
+        ev.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+      } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        if (!state.results.length) return;
+        ev.preventDefault();
+        const idx = state.results.findIndex((r) => r.pt_num === state.selectedPtNum);
+        const nextIdx = ev.key === "ArrowDown"
+          ? Math.min(state.results.length - 1, idx + 1)
+          : Math.max(0, idx - 1);
+        const next = state.results[nextIdx >= 0 ? nextIdx : 0];
+        if (next) selectPatient(next.pt_num, next.focus_sryym);
+      } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+        if (state.detailTab === "karte2") {
+          const list = getFilteredKarte2List();
+          if (!list.length) return;
+          ev.preventDefault();
+          const idx = list.findIndex((k) => k.doc_key === state.selectedKarteKey);
+          const nextIdx = ev.key === "ArrowRight"
+            ? Math.min(list.length - 1, (idx >= 0 ? idx : 0) + 1)
+            : Math.max(0, (idx >= 0 ? idx : 0) - 1);
+          if (list[nextIdx]) {
+            state.selectedKarteKey = list[nextIdx].doc_key;
+            state.activePdfKind = "karte2";
+            renderKarte2View();
+            renderPdf();
+          }
+          return;
+        }
+        const recs = state.patientData ? (state.patientData.receipts || []) : [];
+        if (!recs.length) return;
+        ev.preventDefault();
+        const idx = recs.findIndex((r) => r.sryym === state.selectedSryym);
+        const nextIdx = ev.key === "ArrowRight"
+          ? Math.min(recs.length - 1, idx + 1)
+          : Math.max(0, idx - 1);
+        if (recs[nextIdx]) {
+          state.selectedSryym = recs[nextIdx].sryym;
+          state.activePdfKind = "receipt";
+          renderDetail();
+          renderPdf();
+        }
+      }
+    });
+
+    // Init
+    applyPaneLayout();
+    loadStats();
+    runSearch(true);
+  </script>
+</body>
+</html>

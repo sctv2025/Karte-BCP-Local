@@ -845,6 +845,10 @@
       overflow-wrap: anywhere;
       background: var(--surface);
     }
+    .k2-body-text.k2-body-collapsed {
+      padding: 7px 12px;
+      white-space: normal;
+    }
     .k2-body-rich {
       padding: 10px 12px;
       display: flex;
@@ -858,20 +862,24 @@
       overflow-wrap: anywhere;
       background: var(--surface);
     }
-    .k2-body-collapsed {
-      max-height: 124px;
-      overflow: hidden;
-      position: relative;
+    .k2-body-rich.k2-body-collapsed {
+      padding: 7px 10px;
+      gap: 0;
     }
-    .k2-body-collapsed::after {
-      content: "";
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 30px;
-      background: linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.96));
-      pointer-events: none;
+    .k2-s-preview {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    .k2-s-preview-prefix {
+      font-weight: 700;
+      color: #1d4ed8;
+      margin-right: 4px;
     }
     .k2-meta-block {
       display: flex;
@@ -2882,6 +2890,7 @@
       let prev;
       do {
         prev = s;
+        s = s.replace(/([^\n])(（[ＳＯＡＰ]）)/g, "$1\n$2");
         s = s.replace(
           /([^\n])([（(【\[][ＳＯＡＰSOAP][）)】\]](?:[：:]|(?=[ \t\u3000]*(?:$|\n|[（(【\[＊*]))))/g,
           "$1\n$2"
@@ -3182,6 +3191,98 @@
       return parts.join("");
     }
 
+    function extractKarte2CollapsedPreview(blocks, rawText) {
+      const list = Array.isArray(blocks) ? blocks : [];
+      for (const blk of list) {
+        if (blk.type === "soap_group") {
+          const sItem = blk.items.find((it) => it.key === "S");
+          if (sItem) {
+            return {
+              kind: "soap",
+              key: "S",
+              lines: sItem.lines,
+              empty: sItem.lines.length === 0,
+            };
+          }
+        }
+      }
+      for (const blk of list) {
+        if (blk.type === "soap_group") {
+          const nonEmpty = blk.items.find((it) => it.lines.length > 0);
+          if (nonEmpty) {
+            return {
+              kind: "soap",
+              key: nonEmpty.key,
+              lines: nonEmpty.lines,
+              empty: false,
+            };
+          }
+        }
+        if (blk.type === "billing" && blk.entries.length > 0) {
+          const e = blk.entries[0];
+          return {
+            kind: "fallback",
+            label: blk.label,
+            lines: [e.head, ...e.subs],
+          };
+        }
+        if (blk.type === "plain" && blk.lines.length > 0) {
+          return {
+            kind: "fallback",
+            label: "記載",
+            lines: blk.lines,
+          };
+        }
+      }
+      return {
+        kind: "fallback",
+        label: "本文",
+        lines: normalizeKarte2RawLines(rawText),
+      };
+    }
+
+    function renderKarte2CollapsedHtml(preview, hlQuery, formatted) {
+      const previewLines = (preview.lines || []).slice(0, 6);
+      const linesHtml = previewLines.map((l) => highlightText(l, hlQuery)).join("<br>");
+
+      if (!formatted) {
+        if (preview.kind === "soap") {
+          const marker = `（${preview.key}）`;
+          if (preview.empty) {
+            return `<div class="k2-s-preview"><span class="k2-s-preview-prefix">${esc(marker)}</span><span class="k2-soap-empty-label">（記載なし）</span></div>`;
+          }
+          return `<div class="k2-s-preview"><span class="k2-s-preview-prefix">${esc(marker)}</span>${linesHtml}</div>`;
+        }
+        if (!previewLines.length) {
+          return `<div class="k2-s-preview"><span class="k2-soap-empty-label">（記載なし）</span></div>`;
+        }
+        return `<div class="k2-s-preview">${linesHtml}</div>`;
+      }
+
+      if (preview.kind === "soap") {
+        const title = K2_SOAP_LABELS[preview.key] || preview.key;
+        const bodyHtml = preview.empty
+          ? `<span class="k2-soap-empty-label">（記載なし）</span>`
+          : `<div class="k2-s-preview">${linesHtml}</div>`;
+        return `
+          <div class="k2-soap-row soap-${esc(preview.key)}${preview.empty ? " is-empty" : ""}">
+            <span class="k2-soap-badge" title="${esc(title)}">${esc(preview.key)}</span>
+            <div class="k2-soap-content">${bodyHtml}</div>
+          </div>
+        `;
+      }
+
+      const bodyHtml = previewLines.length
+        ? `<div class="k2-s-preview">${linesHtml}</div>`
+        : `<span class="k2-soap-empty-label">（記載なし）</span>`;
+      return `
+        <div class="k2-soap-row">
+          <span class="k2-soap-badge" style="background:#64748b; width:auto; padding:0 5px; font-size:10.5px;">${esc(preview.label || "本文")}</span>
+          <div class="k2-soap-content">${bodyHtml}</div>
+        </div>
+      `;
+    }
+
     function formatKarte2PlainText(blocks) {
       const sections = [];
       for (const blk of blocks) {
@@ -3315,7 +3416,7 @@
               ${unindexedTag}
             </div>
             <div class="k2-card-actions">
-              <button type="button" class="btn-mini js-k2-expand">${isExpanded ? "折りたたむ" : "全文表示"}</button>
+              <button type="button" class="btn-mini js-k2-expand" aria-expanded="${isExpanded ? "true" : "false"}">${isExpanded ? "折りたたむ" : "全文表示"}</button>
               <button type="button" class="btn-mini js-k2-copy">コピー</button>
               <button type="button" class="btn-mini js-k2-pdf" style="border-color:var(--accent); color:var(--accent);">PDF表示</button>
             </div>
@@ -3334,20 +3435,32 @@
         });
 
         const expBtn = card.querySelector(".js-k2-expand");
-        const parsedBlocks = (bodyRaw && state.karteFormatted) ? parseKarte2Document(bodyRaw) : null;
-        const bodyEl = document.createElement(parsedBlocks ? "div" : "pre");
-        bodyEl.className = (parsedBlocks ? "k2-body-rich" : "k2-body-text") + (isExpanded ? "" : " k2-body-collapsed");
-        if (bodyRaw) {
-          if (parsedBlocks) {
+        const parsedBlocks = bodyRaw ? parseKarte2Document(bodyRaw) : null;
+        const collapsedPreview = parsedBlocks ? extractKarte2CollapsedPreview(parsedBlocks, bodyRaw) : null;
+        const bodyEl = document.createElement("div");
+
+        const renderCardBody = (expanded) => {
+          if (!bodyRaw) {
+            bodyEl.className = "k2-body-text";
+            bodyEl.style.color = "var(--text-soft)";
+            bodyEl.textContent = "（未インデックスの新着PDFです。クリックまたは「PDF表示」で原本PDFを確認できます）";
+            expBtn.style.display = "none";
+            return;
+          }
+          const formatted = state.karteFormatted;
+          if (!expanded) {
+            bodyEl.className = (formatted ? "k2-body-rich" : "k2-body-text") + " k2-body-collapsed";
+            bodyEl.innerHTML = renderKarte2CollapsedHtml(collapsedPreview, hlQuery, formatted);
+          } else if (formatted && parsedBlocks) {
+            bodyEl.className = "k2-body-rich";
             bodyEl.innerHTML = renderKarte2FormattedHtml(parsedBlocks, hlQuery, k.body_truncated);
           } else {
+            bodyEl.className = "k2-body-text";
             bodyEl.innerHTML = highlightText(bodyRaw, hlQuery) + (k.body_truncated ? "\n…（全文は右ペインのPDFをご覧ください）" : "");
           }
-        } else {
-          bodyEl.style.color = "var(--text-soft)";
-          bodyEl.textContent = "（未インデックスの新着PDFです。クリックまたは「PDF表示」で原本PDFを確認できます）";
-          expBtn.style.display = "none";
-        }
+        };
+
+        renderCardBody(isExpanded);
         expBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           const currentlyExpanded = !bodyEl.classList.contains("k2-body-collapsed");
@@ -3359,14 +3472,15 @@
             state.expandedKarteKeys.delete(k.doc_key);
             state.collapsedKarteKeys.add(k.doc_key);
           }
-          bodyEl.classList.toggle("k2-body-collapsed", !nowExp);
+          renderCardBody(nowExp);
           expBtn.textContent = nowExp ? "折りたたむ" : "全文表示";
+          expBtn.setAttribute("aria-expanded", nowExp ? "true" : "false");
         });
 
         wireCopyButton(
           card.querySelector(".js-k2-copy"),
           bodyRaw ? [bodyRaw] : [],
-          () => `${p.pt_num} ${p.name_kanji} (${k.visit_date || "日付不明"} カルテ2号)\n` + (parsedBlocks ? formatKarte2PlainText(parsedBlocks) : bodyRaw),
+          () => `${p.pt_num} ${p.name_kanji} (${k.visit_date || "日付不明"} カルテ2号)\n` + (state.karteFormatted && parsedBlocks ? formatKarte2PlainText(parsedBlocks) : bodyRaw),
           "コピー",
           "コピー対象のテキストがありません"
         );

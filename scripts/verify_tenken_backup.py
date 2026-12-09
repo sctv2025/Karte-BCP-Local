@@ -25,11 +25,16 @@ if SCRIPT_DIR not in sys.path:
 from export_xc01 import REPO_ROOT as DEFAULT_OUT_ROOT, ensure_pdf_tool
 
 
+ERA_BASE = {"M": 1867, "T": 1911, "S": 1925, "H": 1988, "R": 2018}
+
+
 def natural_month_key(name: str):
     m = re.fullmatch(r"([A-Za-z]+)(\d+)\.(\d+)", name)
     if m:
-        return (m.group(1), int(m.group(2)), int(m.group(3)))
-    return (name, 0, 0)
+        era = m.group(1).upper()
+        base = ERA_BASE.get(era, 2000)
+        return (0, (base + int(m.group(2))) * 100 + int(m.group(3)), name)
+    return (1, 0, name)
 
 
 def check_print_queue() -> tuple:
@@ -72,7 +77,12 @@ def verify_months(out_root: str, months: list) -> int:
             failures.append(f"{m}: manifest CSV not found ({manifest_path})")
             continue
 
-        res = subprocess.run([pdf_tool, "verify_tenken", mdir], capture_output=True, text=True, check=True)
+        res = subprocess.run([pdf_tool, "verify_tenken", mdir], capture_output=True, text=True)
+        if res.returncode != 0:
+            err_msg = (res.stderr or res.stdout or f"exit={res.returncode}").strip()
+            failures.append(f"{m}: verify_tenken failed ({err_msg})")
+            print(f"{m:6s} | ERROR: {err_msg}")
+            continue
         info = json.loads(res.stdout.strip())
 
         with open(manifest_path, "r", encoding="utf-8", newline="") as f:

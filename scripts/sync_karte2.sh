@@ -65,6 +65,14 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] Another karte2 sync is already running (PID: $prev_pid). Skipping."
     exit 0
   fi
+  if [[ -z "$prev_pid" ]]; then
+    lock_mtime="$(stat -f %m "$LOCK_DIR" 2>/dev/null || echo 0)"
+    now_epoch="$(date +%s)"
+    if [[ "$lock_mtime" -gt 0 && $((now_epoch - lock_mtime)) -lt 10 ]]; then
+      echo "[$(date '+%Y-%m-%d %H:%M:%S')] Another karte2 sync is starting up. Skipping."
+      exit 0
+    fi
+  fi
   rm -rf "$LOCK_DIR"
   if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] Lock acquired concurrently by another process. Skipping."

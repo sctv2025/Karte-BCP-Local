@@ -25,6 +25,10 @@ from export_xc01 import normalize_sryym, run_chrome_js
 
 TENKEN_OPTION = "2 点検用レセプト（院外処方含）"
 ERA_KANJI = {"R": "令和", "H": "平成", "S": "昭和"}
+_VISIBLE_WINS_EXPR = (
+    'Array.from(document.querySelectorAll("[data-class=GtkWindow], .gtk-window"))'
+    '.filter(w => getComputedStyle(w).display !== "none").map(w => w.id)'
+)
 
 
 def to_orca_sryym_input(target_sryym: str) -> str:
@@ -77,15 +81,7 @@ def set_orca_input(element_id: str, value: str) -> str:
 
 
 def get_visible_windows() -> list:
-    js = r'''
-    (function() {
-      return JSON.stringify(
-        Array.from(document.querySelectorAll("[data-class=GtkWindow], .gtk-window"))
-          .filter(w => getComputedStyle(w).display !== "none")
-          .map(w => w.id)
-      );
-    })()
-    '''
+    js = f"JSON.stringify({_VISIBLE_WINS_EXPR})"
     return json.loads(run_chrome_js(js))
 
 
@@ -227,20 +223,18 @@ def open_month_preview(target_sryym: str, tenken_create: bool = False):
         # tenken_create 時は R99(一括作成ジョブ) 完了を待って R02 へ遷移、reprint 時は直接 R02 待機
         t0 = time.time()
         while time.time() - t0 < 180.0:
-            r99_state = json.loads(run_chrome_js(r'''
-            (function() {
-              const wins = Array.from(document.querySelectorAll("[data-class=GtkWindow], .gtk-window"))
-                .filter(w => getComputedStyle(w).display !== "none")
-                .map(w => w.id);
+            r99_state = json.loads(run_chrome_js(f'''
+            (function() {{
+              const wins = {_VISIBLE_WINS_EXPR};
               const b12 = document.getElementById("R99.fixed6.B12");
               const r99 = document.getElementById("R99");
               const rows = r99 ? Array.from(r99.querySelectorAll("table tr")).map(r => Array.from(r.cells).map(c => c.innerText.trim())) : [];
-              return JSON.stringify({
+              return JSON.stringify({{
                 wins,
                 b12Disabled: b12 ? b12.disabled : true,
                 row1: rows[1] || null
-              });
-            })()
+              }});
+            }})()
             '''))
             cur_wins = r99_state["wins"]
             if "R02" in cur_wins and "R99" not in cur_wins and "RID1" not in cur_wins:
@@ -249,7 +243,7 @@ def open_month_preview(target_sryym: str, tenken_create: bool = False):
                 err = run_chrome_js('document.getElementById("RERR")?.innerText || ""')
                 raise RuntimeError(f"Error dialog during R03->R02: {err}")
             if "R99" in cur_wins:
-                if r99_state["row1"] and r99_state["row1"][4]:
+                if r99_state["row1"] and len(r99_state["row1"]) > 4 and r99_state["row1"][4]:
                     raise RuntimeError(f"ORCA batch error in R99: {r99_state['row1']}")
                 if not r99_state["b12Disabled"]:
                     print(f"[Nav] Batch finished ({r99_state['row1']}), clicking R99.fixed6.B12...")
@@ -291,35 +285,33 @@ def open_month_preview(target_sryym: str, tenken_create: bool = False):
     time.sleep(2.0)
     t1 = time.time()
     while time.time() - t1 < 90.0:
-        state = json.loads(run_chrome_js(r'''
-        (function() {
-          const wins = Array.from(document.querySelectorAll("[data-class=GtkWindow], .gtk-window"))
-            .filter(w => getComputedStyle(w).display !== "none")
-            .map(w => w.id);
+        state = json.loads(run_chrome_js(f'''
+        (function() {{
+          const wins = {_VISIBLE_WINS_EXPR};
           const r99B12 = document.getElementById("R99.fixed6.B12");
           const clist = document.getElementById("XC01.fixed32.scrolledwindow26.CLIST");
           const ps = document.getElementById("XC01.fixed32.PSAREA");
           const errmsg = document.getElementById("XC01.fixed32.ERRMSG");
           let firstRow = null;
           let nonEmpty = 0;
-          if (clist) {
-            for (let j = 1; j < clist.rows.length; j++) {
+          if (clist) {{
+            for (let j = 1; j < clist.rows.length; j++) {{
               const cells = Array.from(clist.rows[j].cells).map(c => c.innerText.trim());
-              if (cells.some(x => x !== "")) {
+              if (cells.some(x => x !== "")) {{
                 nonEmpty++;
                 if (!firstRow) firstRow = cells;
-              }
-            }
-          }
-          return JSON.stringify({
+              }}
+            }}
+          }}
+          return JSON.stringify({{
             wins,
             r99B12Disabled: r99B12 ? r99B12.disabled : true,
             nonEmpty,
             firstRow,
             errmsg: errmsg ? errmsg.innerText.trim() : "",
             psData: ps ? (ps.data || "") : ""
-          });
-        })()
+          }});
+        }})()
         '''))
 
         wins = state["wins"]

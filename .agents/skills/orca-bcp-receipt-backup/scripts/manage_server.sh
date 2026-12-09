@@ -41,8 +41,11 @@ get_port_pid() {
 
 wait_for_port() {
   local watch_pid="${1:-}"
-  for _ in {1..20}; do
-    if [[ -n "$(get_port_pid)" ]]; then
+  local exclude_pid="${2:-}"
+  local port_pid
+  for _ in {1..24}; do
+    port_pid="$(get_port_pid)"
+    if [[ -n "$port_pid" && "$port_pid" != "$exclude_pid" ]]; then
       return 0
     fi
     if [[ -n "$watch_pid" ]] && ! is_pid_running "$watch_pid"; then
@@ -360,9 +363,9 @@ case "${1:-status}" in
   stop) stop_server ;;
   restart)
     if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+      old_pid="$(get_port_pid)"
       launchctl kickstart -k "gui/$(id -u)/$LABEL"
-      sleep 0.3
-      wait_for_port "" || true
+      wait_for_port "" "$old_pid" || wait_for_port "" || true
       status_server
     else
       stop_server

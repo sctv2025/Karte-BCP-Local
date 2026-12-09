@@ -192,6 +192,9 @@ def run_setup(config_path: Optional[str] = None) -> int:
 
     default_to = str(existing.get("to_addr", "")).strip() or from_addr
     to_addr = input(f"通知先メールアドレス [未入力で送信元と同じ {mask_email(default_to)}]: ").strip() or default_to
+    if not to_addr or "@" not in to_addr:
+        print("ERROR: 有効な通知先メールアドレスを入力してください。", file=sys.stderr)
+        return 1
 
     app_pw_raw = getpass.getpass("Google アプリパスワード（16文字・非表示入力）: ")
     app_pw = "".join(app_pw_raw.split())
@@ -231,13 +234,22 @@ def run_setup(config_path: Optional[str] = None) -> int:
         "keychain_service": service,
         "keychain_account": from_addr,
     }
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp_path = path.parent / f".{path.name}.{os.getpid()}.tmp"
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(cfg_payload, f, ensure_ascii=False, indent=2)
             f.write("\n")
-    finally:
-        os.chmod(path, 0o600)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+    os.chmod(path, 0o600)
 
     print(
         f"保存完了: config={path} (mode 0600), "

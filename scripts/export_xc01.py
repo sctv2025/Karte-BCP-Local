@@ -30,7 +30,14 @@ def ensure_pdf_tool() -> str:
     """pdf_toolバイナリが未ビルドまたは古い場合はswiftcで自動コンパイルする。"""
     swift_src = os.path.join(SCRIPT_DIR, "pdf_tool.swift")
     if (not os.path.exists(PDF_TOOL) or (os.path.exists(swift_src) and os.path.getmtime(swift_src) > os.path.getmtime(PDF_TOOL))):
-        subprocess.run(["swiftc", "-O", swift_src, "-o", PDF_TOOL], check=True)
+        tmp_bin = f"{PDF_TOOL}.{os.getpid()}.tmp"
+        try:
+            subprocess.run(["swiftc", "-O", swift_src, "-o", tmp_bin], check=True)
+            os.replace(tmp_bin, PDF_TOOL)
+        except Exception:
+            if os.path.exists(tmp_bin):
+                os.remove(tmp_bin)
+            raise
     return PDF_TOOL
 
 
@@ -409,15 +416,22 @@ def count_dir(dir_path: str) -> dict:
 
 def wait_for_js_var(status_var: str, result_var: str, timeout: float = 120.0) -> dict:
     """Chrome上の非同期処理完了をポーリング待機して結果JSONを返す。"""
+    js = f'''(function() {{
+      const st = window[{json.dumps(status_var)}] || "";
+      if (st !== "done" && st !== "error") return "";
+      const raw = window[{json.dumps(result_var)}] || "";
+      window[{json.dumps(result_var)}] = null;
+      window[{json.dumps(status_var)}] = null;
+      return JSON.stringify({{ st, raw }});
+    }})()'''
     t0 = time.time()
     while time.time() - t0 < timeout:
-        st = run_chrome_js(f"window.{status_var} || ''")
-        if st in ("done", "error"):
-            raw = run_chrome_js(f"window.{result_var} || ''")
-            run_chrome_js(f"window.{result_var} = null; window.{status_var} = null; 'ok';")
-            if not raw:
-                raise RuntimeError(f"{result_var} was empty despite status={st}")
-            return json.loads(raw)
+        out = run_chrome_js(js)
+        if out:
+            payload = json.loads(out)
+            if not payload.get("raw"):
+                raise RuntimeError(f"{result_var} was empty despite status={payload.get('st')}")
+            return json.loads(payload["raw"])
         time.sleep(0.2)
     raise TimeoutError(f"Timed out waiting for {status_var}")
 
@@ -479,7 +493,8 @@ def export_all(out_root: str, batch_size: int = 15, expected_sryym: str = ""):
                         done_row_nums.add(rnum)
             if manifest_rows:
                 global_seq = len(manifest_rows)
-                last_r = manifest_rows[-1]
+                prior = [r for r in manifest_rows if int(r["row_num"]) < first_row_num]
+                last_r = prior[-1] if prior else manifest_rows[-1]
                 current_title = last_r.get("title", "")
                 current_pt_num = last_r.get("pt_num", "")
                 current_sryym = last_r.get("sryym", detected_sryym)

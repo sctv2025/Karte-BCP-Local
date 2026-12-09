@@ -10,6 +10,7 @@ WebORCA BCP 院内LAN情報検索・レセプトPDF閲覧 Webサーバ
 """
 
 import argparse
+import datetime
 import ipaddress
 import json
 import os
@@ -30,6 +31,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from build_search_index import (
+    JP_ERA_BASE,
     build_index,
     make_karte_doc_key,
     normalize_for_search,
@@ -139,13 +141,27 @@ def escape_like(s: str) -> str:
 
 
 def expand_token_variants(tok: str) -> list:
-    """日付スラッシュ形式(1970/01/01 -> 1970-01-01)などの入力表記ゆれを吸収する。"""
+    """西暦・和暦日付の表記ゆれ(1970/01/01, 1970-1-1, 昭45.01.01 等)を展開する。"""
     variants = [tok]
-    m = re.fullmatch(r"(\d{4})[/\.](\d{1,2})[/\.](\d{1,2})", tok)
-    if m:
-        variants.append(f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}")
-        variants.append(f"{int(m.group(1)):04d}{int(m.group(2)):02d}{int(m.group(3)):02d}")
-    return variants
+    m_seireki = re.fullmatch(r"(\d{4})[/.\-](\d{1,2})[/.\-](\d{1,2})", tok)
+    if m_seireki:
+        try:
+            d = datetime.date(int(m_seireki.group(1)), int(m_seireki.group(2)), int(m_seireki.group(3)))
+            variants.extend([d.isoformat(), d.strftime("%Y%m%d")])
+        except ValueError:
+            pass
+    m_wareki = re.fullmatch(r"([明大昭平令])(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{1,2})", tok)
+    if m_wareki:
+        era = m_wareki.group(1)
+        yr, mo, day = int(m_wareki.group(2)), int(m_wareki.group(3)), int(m_wareki.group(4))
+        base = JP_ERA_BASE.get(era, 0)
+        if base:
+            try:
+                d = datetime.date(base + yr, mo, day)
+                variants.extend([f"{era}{yr}.{mo}.{day}", d.isoformat(), d.strftime("%Y%m%d")])
+            except ValueError:
+                pass
+    return list(dict.fromkeys(variants))
 
 
 class BCPState:
@@ -198,6 +214,12 @@ class BCPState:
             return True
         except OSError:
             return False
+
+    @staticmethod
+    def _prefer_live_over_local(live_mtime: float, live_bytes: int, local_mtime: float, local_bytes: int) -> bool:
+        if local_mtime > live_mtime + 1.0:
+            return False
+        return (live_mtime > local_mtime + 1.0) or (live_bytes != local_bytes)
 
     def _patient_karte_dir(self, base_dir: str, p6: str) -> str:
         if not base_dir or len(p6) != 6 or not p6.isdigit():
@@ -256,120 +278,134 @@ class BCPState:
         tokens = [t for t in re.split(r"\s+", norm_q) if t]
 
         if not tokens:
-            if month:
-                if mode == "karte" and has_karte:
-                    rows = conn.execute(
-                        """
-                        SELECT p.*,
-                               COALESCE(r.sryym, ?) AS focus_sryym,
-                               COALESCE(r.page_count, 0) AS focus_pages,
-                               COALESCE(r.diagnoses_text, p.latest_diagnoses) AS focus_diagnoses,
-                               COALESCE(r.prescriptions_text, p.latest_prescriptions) AS focus_prescriptions,
-                               COALESCE(r.clinical_text, '') AS focus_clinical
-                        FROM patients p
-                        LEFT JOIN receipts r ON r.pt_num = p.pt_num AND r.sryym = ?
-                        WHERE p.pt_num IN (SELECT DISTINCT pt_num FROM karte2_docs WHERE visit_sryym = ?)
-                        ORDER BY p.pt_num_int ASC
-                        LIMIT ?
-                        """,
-                        (month, month, month, limit),
-                    ).fetchall()
-                    total_matches = conn.execute(
-                        "SELECT COUNT(DISTINCT pt_num) FROM karte2_docs WHERE visit_sryym = ?",
-                        (month,),
-                    ).fetchone()[0]
-                elif has_karte and mode in ("all", "patient"):
-                    rows = conn.execute(
-                        """
-                        SELECT p.*,
-                               COALESCE(r.sryym, ?) AS focus_sryym,
-                               COALESCE(r.page_count, 0) AS focus_pages,
-                               COALESCE(r.diagnoses_text, p.latest_diagnoses) AS focus_diagnoses,
-                               COALESCE(r.prescriptions_text, p.latest_prescriptions) AS focus_prescriptions,
-                               COALESCE(r.clinical_text, '') AS focus_clinical
-                        FROM patients p
-                        LEFT JOIN receipts r ON r.pt_num = p.pt_num AND r.sryym = ?
-                        WHERE p.pt_num IN (
-                            SELECT pt_num FROM receipts WHERE sryym = ?
-                            UNION
-                            SELECT pt_num FROM karte2_docs WHERE visit_sryym = ?
-                        )
-                        ORDER BY p.pt_num_int ASC
-                        LIMIT ?
-                        """,
-                        (month, month, month, month, limit),
-                    ).fetchall()
-                    total_matches = conn.execute(
-                        """
-                        SELECT COUNT(*) FROM (
-                            SELECT pt_num FROM receipts WHERE sryym = ?
-                            UNION
-                            SELECT pt_num FROM karte2_docs WHERE visit_sryym = ?
-                        )
-                        """,
-                        (month, month),
-                    ).fetchone()[0]
-                else:
-                    rows = conn.execute(
-                        """
-                        SELECT p.*, r.sryym AS focus_sryym, r.page_count AS focus_pages,
-                               r.diagnoses_text AS focus_diagnoses, r.prescriptions_text AS focus_prescriptions,
-                               r.clinical_text AS focus_clinical
-                        FROM receipts r
-                        JOIN patients p ON p.pt_num = r.pt_num
-                        WHERE r.sryym = ?
-                        ORDER BY p.pt_num_int ASC
-                        LIMIT ?
-                        """,
-                        (month, limit),
-                    ).fetchall()
-                    total_matches = conn.execute(
-                        "SELECT COUNT(*) FROM receipts WHERE sryym = ?", (month,)
-                    ).fetchone()[0]
+            total_matches, results = self._search_empty_query(conn, mode, month, limit, has_karte)
+        else:
+            total_matches, results = self._search_with_tokens(conn, tokens, mode, month, limit, has_karte)
+
+        return {
+            "query": query,
+            "mode": mode,
+            "month": month,
+            "total": total_matches,
+            "returned": len(results),
+            "elapsed_ms": round((time.time() - t0) * 1000, 2),
+            "results": results,
+        }
+
+    def _search_empty_query(self, conn: sqlite3.Connection, mode: str, month: str, limit: int, has_karte: bool) -> tuple:
+        if month:
+            if mode == "karte" and has_karte:
+                rows = conn.execute(
+                    """
+                    SELECT p.*,
+                           COALESCE(r.sryym, ?) AS focus_sryym,
+                           COALESCE(r.page_count, 0) AS focus_pages,
+                           COALESCE(r.diagnoses_text, p.latest_diagnoses) AS focus_diagnoses,
+                           COALESCE(r.prescriptions_text, p.latest_prescriptions) AS focus_prescriptions,
+                           COALESCE(r.clinical_text, '') AS focus_clinical
+                    FROM patients p
+                    LEFT JOIN receipts r ON r.pt_num = p.pt_num AND r.sryym = ?
+                    WHERE p.pt_num IN (SELECT DISTINCT pt_num FROM karte2_docs WHERE visit_sryym = ?)
+                    ORDER BY p.pt_num_int ASC
+                    LIMIT ?
+                    """,
+                    (month, month, month, limit),
+                ).fetchall()
+                total_matches = conn.execute(
+                    "SELECT COUNT(DISTINCT pt_num) FROM karte2_docs WHERE visit_sryym = ?",
+                    (month,),
+                ).fetchone()[0]
+            elif has_karte and mode in ("all", "patient"):
+                rows = conn.execute(
+                    """
+                    SELECT p.*,
+                           COALESCE(r.sryym, ?) AS focus_sryym,
+                           COALESCE(r.page_count, 0) AS focus_pages,
+                           COALESCE(r.diagnoses_text, p.latest_diagnoses) AS focus_diagnoses,
+                           COALESCE(r.prescriptions_text, p.latest_prescriptions) AS focus_prescriptions,
+                           COALESCE(r.clinical_text, '') AS focus_clinical
+                    FROM patients p
+                    LEFT JOIN receipts r ON r.pt_num = p.pt_num AND r.sryym = ?
+                    WHERE p.pt_num IN (
+                        SELECT pt_num FROM receipts WHERE sryym = ?
+                        UNION
+                        SELECT pt_num FROM karte2_docs WHERE visit_sryym = ?
+                    )
+                    ORDER BY p.pt_num_int ASC
+                    LIMIT ?
+                    """,
+                    (month, month, month, month, limit),
+                ).fetchall()
+                total_matches = conn.execute(
+                    """
+                    SELECT COUNT(*) FROM (
+                        SELECT pt_num FROM receipts WHERE sryym = ?
+                        UNION
+                        SELECT pt_num FROM karte2_docs WHERE visit_sryym = ?
+                    )
+                    """,
+                    (month, month),
+                ).fetchone()[0]
             else:
-                if mode == "karte" and has_karte:
-                    rows = conn.execute(
-                        """
-                        SELECT p.*, p.last_sryym AS focus_sryym, 0 AS focus_pages,
-                               p.latest_diagnoses AS focus_diagnoses, p.latest_prescriptions AS focus_prescriptions
-                        FROM patients p
-                        WHERE p.karte_count > 0
-                        ORDER BY p.last_sryym_sort DESC, p.pt_num_int ASC
-                        LIMIT ?
-                        """,
-                        (limit,),
-                    ).fetchall()
-                    total_matches = conn.execute("SELECT COUNT(*) FROM patients WHERE karte_count > 0").fetchone()[0]
-                else:
-                    rows = conn.execute(
-                        """
-                        SELECT p.*, p.last_sryym AS focus_sryym, 0 AS focus_pages,
-                               p.latest_diagnoses AS focus_diagnoses, p.latest_prescriptions AS focus_prescriptions
-                        FROM patients p
-                        ORDER BY p.last_sryym_sort DESC, p.pt_num_int ASC
-                        LIMIT ?
-                        """,
-                        (limit,),
-                    ).fetchall()
-                    total_matches = conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0]
+                rows = conn.execute(
+                    """
+                    SELECT p.*, r.sryym AS focus_sryym, r.page_count AS focus_pages,
+                           r.diagnoses_text AS focus_diagnoses, r.prescriptions_text AS focus_prescriptions,
+                           r.clinical_text AS focus_clinical
+                    FROM receipts r
+                    JOIN patients p ON p.pt_num = r.pt_num
+                    WHERE r.sryym = ?
+                    ORDER BY p.pt_num_int ASC
+                    LIMIT ?
+                    """,
+                    (month, limit),
+                ).fetchall()
+                total_matches = conn.execute(
+                    "SELECT COUNT(*) FROM receipts WHERE sryym = ?", (month,)
+                ).fetchone()[0]
+        else:
+            if mode == "karte" and has_karte:
+                rows = conn.execute(
+                    """
+                    SELECT p.*, p.last_sryym AS focus_sryym, 0 AS focus_pages,
+                           p.latest_diagnoses AS focus_diagnoses, p.latest_prescriptions AS focus_prescriptions
+                    FROM patients p
+                    WHERE p.karte_count > 0
+                    ORDER BY p.last_sryym_sort DESC, p.pt_num_int ASC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+                total_matches = conn.execute("SELECT COUNT(*) FROM patients WHERE karte_count > 0").fetchone()[0]
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT p.*, p.last_sryym AS focus_sryym, 0 AS focus_pages,
+                           p.latest_diagnoses AS focus_diagnoses, p.latest_prescriptions AS focus_prescriptions
+                    FROM patients p
+                    ORDER BY p.last_sryym_sort DESC, p.pt_num_int ASC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+                total_matches = conn.execute("SELECT COUNT(*) FROM patients").fetchone()[0]
 
-            results = [self._format_patient_hit(r, tokens=[], matched_months=[]) for r in rows]
-            return {
-                "query": query,
-                "mode": mode,
-                "month": month,
-                "total": total_matches,
-                "returned": len(results),
-                "elapsed_ms": round((time.time() - t0) * 1000, 2),
-                "results": results,
-            }
+        results = [self._format_patient_hit(r, tokens=[], matched_months=[]) for r in rows]
+        return total_matches, results
 
+    def _search_with_tokens(
+        self, conn: sqlite3.Connection, tokens: list, mode: str, month: str, limit: int, has_karte: bool
+    ) -> tuple:
         cols = MODE_COLUMNS[mode]
         k_cols = KARTE_MODE_COLUMNS.get(mode, []) if has_karte else []
         pt_hits = None  # pt_num -> set of matching (sort_int, sryym)
+        expanded_tokens = []
 
         for tok in tokens:
             variants = expand_token_variants(tok)
+            for v in variants:
+                if v not in expanded_tokens:
+                    expanded_tokens.append(v)
             cur_map = {}  # pt_num -> set of (sort_int, sryym)
 
             for v in variants:
@@ -398,15 +434,7 @@ class BCPState:
                 break
 
         if not pt_hits:
-            return {
-                "query": query,
-                "mode": mode,
-                "month": month,
-                "total": 0,
-                "returned": 0,
-                "elapsed_ms": round((time.time() - t0) * 1000, 2),
-                "results": [],
-            }
+            return 0, []
 
         all_pts = list(pt_hits.keys())
         p_rows = self._fetch_patients_by_ids(conn, all_pts)
@@ -427,7 +455,6 @@ class BCPState:
         for pr in sliced:
             pt = pr["pt_num"]
             sorted_months = [m for _, m in sorted(pt_hits[pt], reverse=True) if m]
-            # 重複月を順序維持で除去
             seen_m = set()
             uniq_months = []
             for m in sorted_months:
@@ -446,7 +473,8 @@ class BCPState:
                     """,
                     (pt, focus_month),
                 ).fetchone()
-            if rec is None and not month and pr["has_receipt"]:
+            has_rec = ("has_receipt" in pr.keys() and pr["has_receipt"])
+            if rec is None and not month and has_rec:
                 # カルテ月（例: R8.12）がヒットしレセ未作成月なら、直近のレセプトを補助表示用に取得
                 rec = conn.execute(
                     """
@@ -461,26 +489,18 @@ class BCPState:
 
             karte_snippet = ""
             if has_karte and k_cols:
-                karte_snippet = self._extract_karte_snippet(conn, pt, tokens, month)
+                karte_snippet = self._extract_karte_snippet(conn, pt, expanded_tokens, month)
 
             item = self._format_patient_hit(
                 pr,
-                tokens=tokens,
+                tokens=expanded_tokens,
                 matched_months=uniq_months[:8],
                 focus_receipt=rec,
                 karte_snippet=karte_snippet,
             )
             results.append(item)
 
-        return {
-            "query": query,
-            "mode": mode,
-            "month": month,
-            "total": total_matches,
-            "returned": len(results),
-            "elapsed_ms": round((time.time() - t0) * 1000, 2),
-            "results": results,
-        }
+        return total_matches, results
 
     def _extract_karte_snippet(self, conn: sqlite3.Connection, pt_num: str, tokens: list, month: str) -> str:
         sql = "SELECT visit_date, body_text FROM karte2_docs WHERE pt_num = ?"
@@ -710,11 +730,11 @@ class BCPState:
             l_rec = local_scan.get(dk)
             r_rec = live_scan.get(dk)
 
-            # 配信元決定（NASがローカルより新しいか、NASのみ存在する場合はlive）
+            # 配信元決定（共通判定で live/local の優先度を resolve_karte_pdf と一致させる）
             source = "db"
             chosen = d_rec
             if r_rec and l_rec:
-                if r_rec["mtime"] > l_rec["mtime"] + 1.0 or r_rec["bytes"] != l_rec["bytes"]:
+                if self._prefer_live_over_local(r_rec["mtime"], r_rec["bytes"], l_rec["mtime"], l_rec["bytes"]):
                     chosen = r_rec
                     source = "live"
                 else:
@@ -794,11 +814,8 @@ class BCPState:
             return None, ""
         p6 = pt_clean.zfill(6)
 
-        best_path = None
-        best_mtime = -1.0
-        best_parsed = None
-
-        for root in (self.karte_live_dir, self.karte_local_dir):
+        matches = {}
+        for kind, root in (("live", self.karte_live_dir), ("local", self.karte_local_dir)):
             if not root:
                 continue
             pdir = self._patient_karte_dir(root, p6)
@@ -817,16 +834,26 @@ class BCPState:
                         st = os.stat(real_p)
                     except OSError:
                         continue
-                    # live を先に検査するため、同一秒内のサイズ変更上書きでも live が優先される
-                    if best_path is None or st.st_mtime > best_mtime + 1.0:
-                        best_path = real_p
-                        best_mtime = st.st_mtime
-                        best_parsed = parse_karte_filename(entry.name, pt_num_hint=p6)
+                    matches[kind] = (
+                        real_p,
+                        st.st_mtime,
+                        st.st_size,
+                        parse_karte_filename(entry.name, pt_num_hint=p6),
+                    )
+                    break
             except OSError:
                 continue
 
-        if not best_path:
+        live_m = matches.get("live")
+        local_m = matches.get("local")
+        if live_m and local_m:
+            chosen = live_m if self._prefer_live_over_local(live_m[1], live_m[2], local_m[1], local_m[2]) else local_m
+        else:
+            chosen = live_m or local_m
+
+        if not chosen:
             return None, ""
+        best_path, _, _, best_parsed = chosen
         v_tag = (best_parsed or {}).get("visit_date") or "doc"
         safe_name = f"{p6}_karte_{v_tag}.pdf"
         return best_path, safe_name
@@ -836,9 +863,15 @@ def make_handler(state: BCPState):
     class BCPHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
+        def finish(self):
+            try:
+                super().finish()
+            finally:
+                state.close_thread_conn()
+
         def log_message(self, format, *args):
             # 個人情報・患者IDを含む動的セグメントやクエリ文字列をマスクし、パス種別のみ出力する
-            path_only = self.path.split("?", 1)[0]
+            path_only = getattr(self, "path", "").split("?", 1)[0]
             if path_only.startswith("/api/patient/"):
                 safe_path = "/api/patient/*"
             elif path_only.startswith("/karte-pdf/"):
@@ -880,8 +913,8 @@ def make_handler(state: BCPState):
             no_cache_pdf: bool = False,
         ):
             try:
-                size = os.path.getsize(filepath)
                 f = open(filepath, "rb")
+                size = os.fstat(f.fileno()).st_size
             except OSError:
                 self._send_json(404, {"error": "File not found"})
                 return
@@ -975,7 +1008,7 @@ def make_handler(state: BCPState):
                 try:
                     self._send_json(200, state.get_stats())
                 except Exception as exc:
-                    self._send_json(500, {"error": str(exc)})
+                    self._send_json(500, {"error": f"Internal server error ({type(exc).__name__})"})
                 return
 
             if path == "/api/search":
@@ -991,7 +1024,7 @@ def make_handler(state: BCPState):
                     res = state.search(q, mode=mode, month=month, limit=limit)
                     self._send_json(200, res)
                 except Exception as exc:
-                    self._send_json(500, {"error": str(exc)})
+                    self._send_json(500, {"error": f"Internal server error ({type(exc).__name__})"})
                 return
 
             if path.startswith("/api/patient/"):
@@ -1003,7 +1036,7 @@ def make_handler(state: BCPState):
                         return
                     self._send_json(200, res)
                 except Exception as exc:
-                    self._send_json(500, {"error": str(exc)})
+                    self._send_json(500, {"error": f"Internal server error ({type(exc).__name__})"})
                 return
 
             if path.startswith("/pdf/"):
@@ -1066,7 +1099,7 @@ def make_handler(state: BCPState):
                         state.close_thread_conn()
                         self._send_json(200, {"status": "ok", "changed": res["changed"], "stats": res["stats"]})
                     except Exception as exc:
-                        self._send_json(500, {"error": str(exc)})
+                        self._send_json(500, {"error": f"Internal server error ({type(exc).__name__})"})
                 return
             self._send_json(405, {"error": "Read-only BCP server: method not allowed"})
 

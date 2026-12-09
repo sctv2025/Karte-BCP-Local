@@ -10,6 +10,7 @@ karte2/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 *.sqlite
 *.sqlite3
 *.sqlite-*
@@ -30,6 +31,7 @@ scripts/pdf_tool
 
 # macOS
 .DS_Store
+._*
 
 # Python
 __pycache__/
@@ -40,3 +42,7 @@ __pycache__/
 /tmp/
 tmp/
 *.log
+*.tmp
+*.bak
+*.lock
+*.lock/

@@ -193,6 +193,12 @@ def acquire_lock() -> bool:
                 return False
             except OSError:
                 pass
+        else:
+            try:
+                if (time.time() - LOCK_DIR.stat().st_mtime) < 10.0:
+                    return False
+            except OSError:
+                pass
         shutil.rmtree(LOCK_DIR, ignore_errors=True)
         try:
             LOCK_DIR.mkdir()
@@ -563,8 +569,8 @@ def main() -> int:
         new_state: Dict[str, Any] = {
             "last_success_at": now_iso if overall_ok else last_success_prev,
             "last_attempt_at": now_iso,
-            "last_boot_epoch": curr_boot_epoch,
-            "last_boot_iso": curr_boot_iso,
+            "last_boot_epoch": curr_boot_epoch if curr_boot_epoch is not None else state.get("last_boot_epoch"),
+            "last_boot_iso": curr_boot_iso or state.get("last_boot_iso", ""),
             "last_status": "ok" if overall_ok else "error",
             "consecutive_failures": 0 if overall_ok else int(state.get("consecutive_failures", 0)) + 1,
             "last_reason": reason,

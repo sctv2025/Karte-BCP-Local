@@ -20,7 +20,7 @@
     - **3ペインリサイザブル構成**: 左（検索・患者一覧）⇔ 中央（処方・傷病名・診療項目）⇔ 右（PDF原本）の境界にドラッグ可能なリサイザー（スプリッター）を備え、幅比率を `localStorage` に自動保存・ダブルクリックで初期値リセット可能。ブラウザ幅 `1024px` 超の3ペイン表示〜`1024px` 以下の3タブ切替表示まで、カードや受診月ボタンの重複・潰れなくリサイズ追従します。
     - **受診月タブ折りたたみ＆タイムライン表示**: 中央ペインの受診月チップ一覧を展開／折りたたみで切り替え可能。全受診月の処方履歴一括表示にも対応します。
     - **非HTTPS院内LAN対応ワンクリックコピー＆トースト通知**: `http://192.168.72.10:8420/` 等のHTTP接続（非Secure Context）でも `execCommand("copy")` フォールバックにより確実にクリップボードへコピーでき、院外処方薬一覧・傷病名一覧・診療項目・全月処方タイムライン各月・接続URL一覧からコピー＋トースト通知が可能です。
-    - **HTML配信キャッシュ無効化**: `bcp_search_server.py` がHTML配信時に `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` を返すため、サーバ再起動後にブラウザ再読込だけで最新UIが即時反映されます。
+    - **HTML配信キャッシュ無効化**: `bcp_search_server.py` がHTML配信時に `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` を返すため、`web/index.html` のみの更新時はサーバ再起動不要でブラウザ再読込だけで最新UIが即時反映されます（バックエンド更新時のみ `./scripts/manage_server.sh restart` が必要）。
 - **門外不出のPII/PHI保護とローカルLLM限定方針**:
   - レセプトPDF・マニフェストCSV・`bcp_search_index.db`・検索画面には患者個人情報が含まれるため `.gitignore` によりGit追跡から完全除外しています。また患者データは門外不出とし、クラウドLLMへの読込・出力・画面閲覧を厳禁とし、LLM処理を行う場合も院内オフラインの**ローカルLLM**のみを使用します。
 
@@ -36,7 +36,7 @@
   - **カルテ2号用紙（`karte2/`）**: **`22,664` ファイル・`28,498` ページ**（対象患者 **`2,664` 名**＝レセプト患者2,256名と100%一致＋2号のみ408名、PDF一式 `1,435,231,069` バイト）
   - **統合ユニーク患者数**: **`2,664` 名**
 - `R6.1_manifest.csv` 〜 `R8.11_manifest.csv`: 各月の取得全シートの監査ログCSV
-- `web/index.html`: 院内LAN検索・PDF閲覧用Web UI（外部依存なし・リサイザブル3ペイン・1024pxレスポンシブ・受診月折りたたみ・レセプト/カルテ2号タブ切替・年月/キーワード絞込・非HTTPSコピー＆トースト・全角/半角/かな正規化ハイライト対応）
+- `web/index.html`: 院内LAN検索・PDF閲覧用Web UI（外部依存なし・リサイザブル3ペイン・1024pxレスポンシブ・受診月折りたたみ・レセプト/カルテ2号タブ切替・カルテ2号のSOAP/診療報酬セクション別整形表示＆整形/原本切替トグル＆折りたたみ時 `S` 先頭2行プレビュー・年月/キーワード絞込・非HTTPSコピー＆トースト・全角/半角/かな正規化ハイライト対応）
 - `scripts/`:
   - `open_month_preview.py`: `42 明細書` で「2 点検用レセプト（院外処方含）」を作成しプレビューを開く（診療年月の空白正規化に対応）
   - `export_xc01.py`: `(XC01)プレビュー選択画面` 全頁からPDFを取得・患者別結合・バッチ逐次マニフェスト保存する
@@ -80,7 +80,7 @@ python3 -u scripts/build_search_index.py --rebuild # 全件再構築
 ./scripts/sync_to_nas.sh "/Volumes/篠永安秀/Karte-BCP-Local"
 ```
 
-* **UIやスクリプトを更新した後**: 必ず `./scripts/manage_server.sh restart` で稼働中サーバを再起動し、`./scripts/sync_to_nas.sh` で院内NAS・外付けHDDの両方へ再同期してください（スキルやスクリプト変更時は `.agents/skills/orca-bcp-receipt-backup/` と `~/.gemini/config/skills/orca-bcp-receipt-backup/` も同期）。
+* **UIやスクリプトを更新した後**: `web/index.html` のみの更新時はサーバ再起動不要でブラウザ再読込のみで反映されます（`scripts/bcp_search_server.py` 等のバックエンド更新時は `./scripts/manage_server.sh restart` で稼働中サーバを再起動）。院内NAS・外付けHDDへの反映は通常、平日（月〜金）21:00の `Karte2SyncAgent` 定時実行へ委ね、即時反映が必要な場合のみ `./scripts/sync_to_nas.sh` を手動実行してください（スキルやスクリプト変更時は `.agents/skills/orca-bcp-receipt-backup/` と `~/.gemini/config/skills/orca-bcp-receipt-backup/` も同期）。
 * **接続先URL**:
   * 有線LAN IP（固定推奨）: `http://192.168.72.10:8420/`
   * Wi-Fi IP（DHCP変動・2026年12月8日時点）: `http://192.168.72.62:8420/`

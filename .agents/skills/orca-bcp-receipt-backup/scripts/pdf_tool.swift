@@ -84,15 +84,17 @@ case "count_dir":
     var totalPages = 0
     var multiPageFiles: [String] = []
     for name in pdfs {
-        let full = (dirPath as NSString).appendingPathComponent(name)
-        guard let doc = PDFDocument(url: URL(fileURLWithPath: full)) else {
-            fputs("Invalid PDF: \(full)\n", stderr)
-            exit(3)
-        }
-        let pc = doc.pageCount
-        totalPages += pc
-        if pc > 1 {
-            multiPageFiles.append(jsonEscape("\(name):\(pc)"))
+        autoreleasepool {
+            let full = (dirPath as NSString).appendingPathComponent(name)
+            guard let doc = PDFDocument(url: URL(fileURLWithPath: full)) else {
+                fputs("Invalid PDF: \(full)\n", stderr)
+                exit(3)
+            }
+            let pc = doc.pageCount
+            totalPages += pc
+            if pc > 1 {
+                multiPageFiles.append(jsonEscape("\(name):\(pc)"))
+            }
         }
     }
     print("{\"fileCount\": \(pdfs.count), \"totalPages\": \(totalPages), \"multiPageFiles\": [\(multiPageFiles.joined(separator: ", "))]}")
@@ -107,20 +109,22 @@ case "verify_tenken":
     var zeroCrossCount = 0
     var nonTenkenFiles: [String] = []
     for name in pdfs {
-        let full = (dirPath as NSString).appendingPathComponent(name)
-        guard let doc = PDFDocument(url: URL(fileURLWithPath: full)) else {
-            fputs("Invalid PDF: \(full)\n", stderr)
-            exit(3)
+        autoreleasepool {
+            let full = (dirPath as NSString).appendingPathComponent(name)
+            guard let doc = PDFDocument(url: URL(fileURLWithPath: full)) else {
+                fputs("Invalid PDF: \(full)\n", stderr)
+                exit(3)
+            }
+            totalPages += doc.pageCount
+            if doc.pageCount > 1 { multiCount += 1 }
+            let txt = doc.string ?? ""
+            if txt.contains("点検用") {
+                tenkenCount += 1
+            } else {
+                nonTenkenFiles.append(jsonEscape(name))
+            }
+            if txt.contains("０×") { zeroCrossCount += 1 }
         }
-        totalPages += doc.pageCount
-        if doc.pageCount > 1 { multiCount += 1 }
-        let txt = doc.string ?? ""
-        if txt.contains("点検用") {
-            tenkenCount += 1
-        } else {
-            nonTenkenFiles.append(jsonEscape(name))
-        }
-        if txt.contains("０×") { zeroCrossCount += 1 }
     }
     print("{\"fileCount\": \(pdfs.count), \"totalPages\": \(totalPages), \"multiPageCount\": \(multiCount), \"tenkenCount\": \(tenkenCount), \"zeroCrossCount\": \(zeroCrossCount), \"nonTenkenFiles\": [\(nonTenkenFiles.joined(separator: ", "))]}")
 
@@ -151,128 +155,130 @@ case "extract_dir":
     }
 
     for name in pdfs {
-        let full = (dirPath as NSString).appendingPathComponent(name)
-        guard let doc = PDFDocument(url: URL(fileURLWithPath: full)) else {
-            fputs("Invalid PDF: \(full)\n", stderr)
-            exit(3)
-        }
-        let ptNum = name.components(separatedBy: "_").first ?? ""
-        let pageCount = doc.pageCount
-
-        var fullText = ""
-        for p in 0..<pageCount {
-            if let s = doc.page(at: p)?.string {
-                fullText += s + "\n"
+        autoreleasepool {
+            let full = (dirPath as NSString).appendingPathComponent(name)
+            guard let doc = PDFDocument(url: URL(fileURLWithPath: full)) else {
+                fputs("Invalid PDF: \(full)\n", stderr)
+                exit(3)
             }
-        }
-        let isTenken = fullText.contains("点検用")
-        let hasZeroCross = fullText.contains("０×")
+            let ptNum = name.components(separatedBy: "_").first ?? ""
+            let pageCount = doc.pageCount
 
-        var nameKanji = ""
-        var nameKana = ""
-        var birthRaw = ""
-        var sex = ""
-        var diagnoses: [String] = []
-
-        if pageCount > 0, let p0 = doc.page(at: 0) {
-            nameKana = (p0.selection(for: kanaRect)?.string ?? "")
-                .replacingOccurrences(of: "\n", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            nameKanji = (p0.selection(for: kanjiRect)?.string ?? "")
-                .replacingOccurrences(of: "\n", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-
-            let p0Lines = (p0.string ?? "")
-                .components(separatedBy: "\n")
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            for line in p0Lines {
-                let r = NSRange(line.startIndex..<line.endIndex, in: line)
-                if let m = birthRegex.firstMatch(in: line, range: r) {
-                    let ns = line as NSString
-                    birthRaw = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-                    sex = ns.substring(with: m.range(at: 2))
-                    break
+            var fullText = ""
+            for p in 0..<pageCount {
+                if let s = doc.page(at: p)?.string {
+                    fullText += s + "\n"
                 }
             }
+            let isTenken = fullText.contains("点検用")
+            let hasZeroCross = fullText.contains("０×")
 
-            if let leftStr = p0.selection(for: leftDiagRect)?.string {
-                let leftLines = leftStr.components(separatedBy: "\n")
+            var nameKanji = ""
+            var nameKana = ""
+            var birthRaw = ""
+            var sex = ""
+            var diagnoses: [String] = []
+
+            if pageCount > 0, let p0 = doc.page(at: 0) {
+                nameKana = (p0.selection(for: kanaRect)?.string ?? "")
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                nameKanji = (p0.selection(for: kanjiRect)?.string ?? "")
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+
+                let p0Lines = (p0.string ?? "")
+                    .components(separatedBy: "\n")
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                for l in leftLines {
+                for line in p0Lines {
+                    let r = NSRange(line.startIndex..<line.endIndex, in: line)
+                    if let m = birthRegex.firstMatch(in: line, range: r) {
+                        let ns = line as NSString
+                        birthRaw = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        sex = ns.substring(with: m.range(at: 2))
+                        break
+                    }
+                }
+
+                if let leftStr = p0.selection(for: leftDiagRect)?.string {
+                    let leftLines = leftStr.components(separatedBy: "\n")
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    for l in leftLines {
+                        let r = NSRange(l.startIndex..<l.endIndex, in: l)
+                        if diagSkip.contains(l) || dashRegex.firstMatch(in: l, range: r) != nil { continue }
+                        if diagRegex.firstMatch(in: l, range: r) != nil {
+                            diagnoses.append(l)
+                        } else if !diagnoses.isEmpty {
+                            diagnoses[diagnoses.count - 1] += l
+                        }
+                    }
+                }
+            }
+
+            var prescriptions: [String] = []
+            var clinicalItems: [String] = []
+            var currentBlock: String? = nil
+            var seenStar = false
+
+            func flushBlock() {
+                guard let blk = currentBlock, !blk.isEmpty else { return }
+                let br = NSRange(blk.startIndex..<blk.endIndex, in: blk)
+                if rxDoseRegex.firstMatch(in: blk, range: br) != nil {
+                    prescriptions.append(blk)
+                } else {
+                    clinicalItems.append(blk)
+                }
+                currentBlock = nil
+            }
+
+            for p in 0..<pageCount {
+                guard let page = doc.page(at: p),
+                      let selStr = page.selection(for: tekiyoRect)?.string else { continue }
+                let lines = selStr.components(separatedBy: "\n")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                for l in lines {
+                    if l.isEmpty || l == "レセプト" || l == "点検用レセプト" { continue }
                     let r = NSRange(l.startIndex..<l.endIndex, in: l)
-                    if diagSkip.contains(l) || dashRegex.firstMatch(in: l, range: r) != nil { continue }
-                    if diagRegex.firstMatch(in: l, range: r) != nil {
-                        diagnoses.append(l)
-                    } else if !diagnoses.isEmpty {
-                        diagnoses[diagnoses.count - 1] += l
+                    if dashRegex.firstMatch(in: l, range: r) != nil { continue }
+
+                    if l.hasPrefix("＊") {
+                        seenStar = true
+                        flushBlock()
+                        currentBlock = l
+                    } else if !seenStar {
+                        if diagRegex.firstMatch(in: l, range: r) != nil {
+                            diagnoses.append(l)
+                        } else if !diagnoses.isEmpty
+                                    && dateStartRegex.firstMatch(in: l, range: r) == nil
+                                    && outcomeRegex.firstMatch(in: l, range: r) == nil {
+                            diagnoses[diagnoses.count - 1] += l
+                        }
+                    } else if let cur = currentBlock {
+                        currentBlock = appendBlockLine(cur, l)
                     }
                 }
             }
-        }
+            flushBlock()
 
-        var prescriptions: [String] = []
-        var clinicalItems: [String] = []
-        var currentBlock: String? = nil
-        var seenStar = false
-
-        func flushBlock() {
-            guard let blk = currentBlock, !blk.isEmpty else { return }
-            let br = NSRange(blk.startIndex..<blk.endIndex, in: blk)
-            if rxDoseRegex.firstMatch(in: blk, range: br) != nil {
-                prescriptions.append(blk)
-            } else {
-                clinicalItems.append(blk)
+            let rec: [String: Any] = [
+                "filename": name,
+                "ptNum": ptNum,
+                "pageCount": pageCount,
+                "tenken": isTenken,
+                "zeroCross": hasZeroCross,
+                "nameKanji": nameKanji,
+                "nameKana": nameKana,
+                "birthRaw": birthRaw,
+                "sex": sex,
+                "diagnoses": diagnoses,
+                "prescriptions": prescriptions,
+                "clinicalItems": clinicalItems
+            ]
+            if let jsonData = try? JSONSerialization.data(withJSONObject: rec, options: []),
+               let jsonStr = String(data: jsonData, encoding: .utf8) {
+                print(jsonStr)
             }
-            currentBlock = nil
-        }
-
-        for p in 0..<pageCount {
-            guard let page = doc.page(at: p),
-                  let selStr = page.selection(for: tekiyoRect)?.string else { continue }
-            let lines = selStr.components(separatedBy: "\n")
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            for l in lines {
-                if l.isEmpty || l == "レセプト" || l == "点検用レセプト" { continue }
-                let r = NSRange(l.startIndex..<l.endIndex, in: l)
-                if dashRegex.firstMatch(in: l, range: r) != nil { continue }
-
-                if l.hasPrefix("＊") {
-                    seenStar = true
-                    flushBlock()
-                    currentBlock = l
-                } else if !seenStar {
-                    if diagRegex.firstMatch(in: l, range: r) != nil {
-                        diagnoses.append(l)
-                    } else if !diagnoses.isEmpty
-                                && dateStartRegex.firstMatch(in: l, range: r) == nil
-                                && outcomeRegex.firstMatch(in: l, range: r) == nil {
-                        diagnoses[diagnoses.count - 1] += l
-                    }
-                } else if let cur = currentBlock {
-                    currentBlock = appendBlockLine(cur, l)
-                }
-            }
-        }
-        flushBlock()
-
-        let rec: [String: Any] = [
-            "filename": name,
-            "ptNum": ptNum,
-            "pageCount": pageCount,
-            "tenken": isTenken,
-            "zeroCross": hasZeroCross,
-            "nameKanji": nameKanji,
-            "nameKana": nameKana,
-            "birthRaw": birthRaw,
-            "sex": sex,
-            "diagnoses": diagnoses,
-            "prescriptions": prescriptions,
-            "clinicalItems": clinicalItems
-        ]
-        if let jsonData = try? JSONSerialization.data(withJSONObject: rec, options: []),
-           let jsonStr = String(data: jsonData, encoding: .utf8) {
-            print(jsonStr)
         }
     }
 

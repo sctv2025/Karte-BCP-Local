@@ -121,7 +121,7 @@ python3 -u ./scripts/verify_tenken_backup.py --out-root "/path/to/Karte-BCP-Loca
 
 ### Step 5: 検索インデックス更新・検索サーバ確認/再起動・ダブルバックアップ＆平日21時自動同期
 
-新規月の保存・検証が完了したら、検索データベースを増分更新して院内LAN検索サーバ（既定ポート `8420`）の稼働を確認し、NAS・外付けHDDバックアップへ反映する。また `web/index.html` や `scripts/bcp_search_server.py` 等を更新した場合は、**必ず `manage_server.sh restart` による再起動と `sync_to_nas.sh` による再同期**を実行する。
+新規月の保存・検証が完了したら、検索データベースを増分更新して院内LAN検索サーバ（既定ポート `8420`）の稼働を確認し、NAS・外付けHDDバックアップへ反映する。`web/index.html` のみの更新時はサーバ再起動不要でブラウザ再読込のみで即時反映されるが、`scripts/bcp_search_server.py` 等のバックエンド更新時は **`manage_server.sh restart` による再起動** を実行する（NAS・外付けHDDへの同期は通常平日21:00の `Karte2SyncAgent` に委ね、月次追加後や即時反映が必要な場合のみ `sync_to_nas.sh` を手動実行）。
 
 ```bash
 cd "/path/to/Karte-BCP-Local"
@@ -146,10 +146,10 @@ python3 ./scripts/notify_mail.py --test
 
 - **院内LAN検索Web UI（`web/index.html`）および配信仕様**:
   - **3ペインリサイザブル構成**: 左（検索・患者一覧）⇔ 中央（処方・傷病名・診療項目・カルテ2号用紙タブ）⇔ 右（PDF原本）の境界にドラッグ可能なリサイザー（スプリッター）を備え、幅比率を `localStorage` に保存・ダブルクリックで初期値リセット可能。ブラウザ幅 `1024px` 超の3ペイン表示〜`1024px` 以下の3タブ切替表示まで、カードや受診月ボタンの重複・潰れなく追従する。
-  - **カルテ2号用紙統合閲覧**: `すべて`・`患者`・`カルテ2号` の横断検索、年月・カルテ内キーワード絞り込み、レセプト同月からの2号クイック遷移、`/karte-pdf/` ハイブリッドライブ配信に対応。
+  - **カルテ2号用紙統合閲覧**: `すべて`・`患者`・`カルテ2号` の横断検索、年月・カルテ内キーワード絞り込み、レセプト同月からの2号クイック遷移、SOAP・診療報酬セクション別整形表示／整形・原本切替トグル、折りたたみ時 `S` 先頭2行プレビュー表示、`/karte-pdf/` ハイブリッドライブ配信に対応。
   - **受診月タブ折りたたみ＆タイムライン表示**: 中央ペインの受診月チップ一覧を展開／折りたたみで切り替え可能。全月処方タイムラインの一括比較にも対応。
   - **非HTTPS院内LAN対応ワンクリックコピー＆トースト通知**: `http://192.168.72.10:8420/` 等のHTTP接続（非Secure Context）でも `execCommand("copy")` フォールバックにより確実にクリップボードへコピーでき、院外処方薬一覧・傷病名一覧・診療項目・全月処方タイムライン各月・接続URL一覧のそれぞれからコピー＋トースト通知が可能。
-  - **HTML配信キャッシュ無効化**: `bcp_search_server.py` はHTML配信時に `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` を返すため、サーバ再起動後のブラウザ再読込でUI更新が即時反映される。
+  - **HTML配信キャッシュ無効化**: `bcp_search_server.py` はHTML配信時に `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` を返すため、`web/index.html` のみの更新時はサーバ再起動不要でブラウザ再読込のみでUI更新が即時反映される（バックエンド更新時は再起動が必要）。
 
 ---
 
@@ -175,6 +175,6 @@ python3 ./scripts/notify_mail.py --test
 - **薬が印字されていないPDFが混入している**:
   - `verify_tenken_backup.py` で `点検用 < files` となった月は「1 提出用レセプト」が保存されている。該当月フォルダとマニフェストを削除し、`open_month_preview.py --tenken-create` からやり直す。
 - **Web UI（`web/index.html`）や検索サーバの更新がブラウザに反映されない**:
-  - `bcp_search_server.py` はHTML配信時に `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` を返却する仕様だが、LaunchAgent常駐プロセスが旧コードを掴んでいる場合は `./scripts/manage_server.sh restart` を実行した上でブラウザを再読込する。また `sync_to_nas.sh` でNAS・外付けHDD側へも更新を反映する。
+  - `bcp_search_server.py` はHTML配信時に `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` を返却するため、`web/index.html` のみの更新はブラウザ再読込のみで反映される。バックエンド（`bcp_search_server.py` 等）を更新した場合やLaunchAgent常駐プロセスが旧コードを掴んでいる場合は `./scripts/manage_server.sh restart` を実行した上でブラウザを再読込する。NAS・外付けHDD側への反映は通常平日21:00の定時同期へ委ね、即時反映したい場合のみ `sync_to_nas.sh` を手動実行する。
 - **平日21時同期で「取りこぼし」や「再起動リマインド」メールが届いた場合**:
   - `daily_bcp_sync.py` が再起動時に自動でキャッチアップ同期とNAS/HDDダブルバックアップを実施する。メール内の「総合判定」が `正常復旧 / 完了 (OK)` であれば復旧済み。`異常検知` の場合はメール記載の復旧手順に沿ってマウント状態を確認し `./scripts/manage_server.sh sync-now` を実行する。

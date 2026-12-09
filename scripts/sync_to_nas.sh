@@ -65,7 +65,7 @@ DB_PATH="$REPO_DIR/bcp_search_index.db"
 if [[ -f "$DB_PATH" && -z "$DRY_RUN" ]]; then
   /usr/bin/python3 -c "
 import sqlite3, sys
-conn = sqlite3.connect(sys.argv[1])
+conn = sqlite3.connect(sys.argv[1], timeout=15.0)
 conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
 conn.close()
 " "$DB_PATH"
@@ -84,13 +84,18 @@ RSYNC_OPTS=(-rlptDh --modify-window=2 --stats)
 rsync "${RSYNC_OPTS[@]}" \
   --exclude '.git/' \
   --exclude 'logs/' \
+  --exclude 'sync_state.json' \
   --exclude '.env*' \
   --exclude '*.secret' \
   --exclude '*mail_config*.json' \
+  --exclude '*mail*.conf' \
   --exclude '*.pid' \
+  --exclude '*.tmp' \
   --exclude '*.db-wal' \
   --exclude '*.db-shm' \
+  --exclude '*.db-journal' \
   --exclude '.DS_Store' \
+  --exclude '._*' \
   --exclude '__pycache__/' \
   --exclude '*.pyc' \
   --exclude 'scripts/pdf_tool' \

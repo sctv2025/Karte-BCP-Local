@@ -57,7 +57,13 @@ def parse_json_object(raw_text: str) -> dict:
 def sanitize_eval(obj: dict) -> dict:
     """PIIが絶対に紛れ込まないよう、固定のbool/int/列挙値のみを再構築する。"""
     def as_bool(v):
-        return bool(v)
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            return v.strip().lower() in ("true", "1", "yes")
+        if isinstance(v, (int, float)):
+            return v != 0
+        return False
 
     def as_score(v):
         try:

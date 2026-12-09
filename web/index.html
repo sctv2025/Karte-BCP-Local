@@ -921,6 +921,9 @@
       padding: 2px 8px;
       opacity: 0.62;
     }
+    .k2-soap-row.is-fallback {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
     .k2-soap-badge {
       display: inline-flex;
       align-items: center;
@@ -934,6 +937,16 @@
       font-weight: 800;
       line-height: 1;
       margin-top: 1px;
+    }
+    .k2-soap-badge.is-fallback {
+      background: #64748b;
+      width: auto;
+      max-width: 112px;
+      padding: 0 6px;
+      font-size: 10.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .k2-soap-content {
       display: flex;
@@ -2236,13 +2249,10 @@
     }
 
     function normForHl(s) {
-      const nfkc = String(s ?? "").normalize("NFKC").toLowerCase();
-      let out = "";
-      for (const c of nfkc) {
-        const cp = c.codePointAt(0);
-        out += (cp >= 0x3041 && cp <= 0x3096) ? String.fromCodePoint(cp + 0x60) : c;
-      }
-      return out;
+      return String(s ?? "")
+        .normalize("NFKC")
+        .toLowerCase()
+        .replace(/[\u3041-\u3096]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60));
     }
 
     function highlightText(text, query) {
@@ -2640,99 +2650,108 @@
       }
 
       if (state.timelineMode) {
-        for (const r of recs) {
-          const blk = document.createElement("div");
-          blk.className = "timeline-block";
-          const rxCount = r.prescriptions.length;
-          blk.innerHTML = `
-            <div class="timeline-hdr">
-              <span>${esc(r.sryym)} （${r.page_count}頁・処方 ${rxCount}項目）</span>
-              <div class="timeline-hdr-actions">
-                <span class="timeline-pdf-hint">クリックでPDF表示</span>
-                <button type="button" class="btn-mini js-copy-timeline-rx">処方をコピー</button>
-              </div>
-            </div>
-          `;
-          const hdrEl = blk.querySelector(".timeline-hdr");
-          hdrEl.addEventListener("click", (ev) => {
-            if (ev.target && ev.target.closest && ev.target.closest("button")) return;
-            state.selectedSryym = r.sryym;
-            state.activePdfKind = "receipt";
-            renderPdf();
-            monthsBar.querySelectorAll(".month-chip").forEach((c) => {
-              c.classList.toggle("active", c.dataset.sryym === r.sryym);
-            });
-            if (isMobileViewport()) switchMobilePane("panePdf");
-          });
-          wireCopyButton(
-            blk.querySelector(".js-copy-timeline-rx"),
-            r.prescriptions,
-            () => `${p.pt_num} ${p.name_kanji} (${r.sryym})\n` + r.prescriptions.join("\n"),
-            "処方をコピー",
-            "コピー対象の処方薬がありません"
-          );
-
-          const ul = document.createElement("ul");
-          ul.className = "item-list";
-          if (rxCount > 0) {
-            for (const rx of r.prescriptions) {
-              const li = document.createElement("li");
-              li.className = "item-li rx-item";
-              li.innerHTML = highlightText(rx, state.q);
-              ul.appendChild(li);
-            }
-          } else {
-            const li = document.createElement("li");
-            li.className = "item-li";
-            li.style.color = "var(--text-soft)";
-            li.textContent = "院外処方薬（０×）の記載なし";
-            ul.appendChild(li);
-          }
-          blk.appendChild(ul);
-          body.appendChild(blk);
-        }
+        renderReceiptTimeline(body, p, recs, monthsBar);
         return;
       }
 
       const rec = recs.find((r) => r.sryym === state.selectedSryym) || recs[0];
       if (!rec) return;
+      renderReceiptSingle(body, p, rec, k2);
+    }
 
-      // 0. 同月のカルテ2号用紙クイックアクセス
-      const monthK2 = k2.filter((k) => k.visit_sryym === rec.sryym);
-      if (monthK2.length > 0) {
-        const qb = document.createElement("div");
-        qb.className = "k2-quickbar";
-        qb.innerHTML = `
-          <div class="k2-quickbar-hdr">
-            <span>📄 ${esc(rec.sryym)} のカルテ2号用紙（${monthK2.length}件）</span>
-            <button type="button" class="btn-mini js-goto-k2">2号用紙タブで全件を見る</button>
+    function renderReceiptTimeline(body, p, recs, monthsBar) {
+      for (const r of recs) {
+        const blk = document.createElement("div");
+        blk.className = "timeline-block";
+        const rxCount = r.prescriptions.length;
+        blk.innerHTML = `
+          <div class="timeline-hdr">
+            <span>${esc(r.sryym)} （${r.page_count}頁・処方 ${rxCount}項目）</span>
+            <div class="timeline-hdr-actions">
+              <span class="timeline-pdf-hint">クリックでPDF表示</span>
+              <button type="button" class="btn-mini js-copy-timeline-rx">処方をコピー</button>
+            </div>
           </div>
-          <div class="k2-quick-chips"></div>
         `;
-        qb.querySelector(".js-goto-k2").addEventListener("click", () => {
-          state.detailTab = "karte2";
-          state.karteMonthFilter = monthK2[0].visit_date ? monthK2[0].visit_date.slice(0, 7) : "";
-          renderDetail();
-        });
-        const chipWrap = qb.querySelector(".k2-quick-chips");
-        for (const k of monthK2) {
-          const cb = document.createElement("button");
-          cb.type = "button";
-          const isCurK2 = state.activePdfKind === "karte2" && state.selectedKarteKey === k.doc_key;
-          cb.className = "k2-chip" + (isCurK2 ? " active" : "");
-          const seqTag = k.seq > 0 ? ` (#${k.seq})` : "";
-          cb.textContent = `${k.visit_date || "日付不明"}${seqTag}${k.page_count ? ` (${k.page_count}頁)` : ""}`;
-          cb.addEventListener("click", () => {
-            state.selectedKarteKey = k.doc_key;
-            state.activePdfKind = "karte2";
-            renderDetail();
-            renderPdf();
-            if (isMobileViewport()) switchMobilePane("panePdf");
+        const hdrEl = blk.querySelector(".timeline-hdr");
+        hdrEl.addEventListener("click", (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest("button")) return;
+          state.selectedSryym = r.sryym;
+          state.activePdfKind = "receipt";
+          renderPdf();
+          monthsBar.querySelectorAll(".month-chip").forEach((c) => {
+            c.classList.toggle("active", c.dataset.sryym === r.sryym);
           });
-          chipWrap.appendChild(cb);
+          if (isMobileViewport()) switchMobilePane("panePdf");
+        });
+        wireCopyButton(
+          blk.querySelector(".js-copy-timeline-rx"),
+          r.prescriptions,
+          () => `${p.pt_num} ${p.name_kanji} (${r.sryym})\n` + r.prescriptions.join("\n"),
+          "処方をコピー",
+          "コピー対象の処方薬がありません"
+        );
+
+        const ul = document.createElement("ul");
+        ul.className = "item-list";
+        if (rxCount > 0) {
+          for (const rx of r.prescriptions) {
+            const li = document.createElement("li");
+            li.className = "item-li rx-item";
+            li.innerHTML = highlightText(rx, state.q);
+            ul.appendChild(li);
+          }
+        } else {
+          const li = document.createElement("li");
+          li.className = "item-li";
+          li.style.color = "var(--text-soft)";
+          li.textContent = "院外処方薬（０×）の記載なし";
+          ul.appendChild(li);
         }
-        body.appendChild(qb);
+        blk.appendChild(ul);
+        body.appendChild(blk);
       }
+    }
+
+    function renderMonthKarte2Quickbar(body, rec, k2) {
+      const monthK2 = k2.filter((k) => k.visit_sryym === rec.sryym);
+      if (!monthK2.length) return;
+      const qb = document.createElement("div");
+      qb.className = "k2-quickbar";
+      qb.innerHTML = `
+        <div class="k2-quickbar-hdr">
+          <span>📄 ${esc(rec.sryym)} のカルテ2号用紙（${monthK2.length}件）</span>
+          <button type="button" class="btn-mini js-goto-k2">2号タブで同月を表示</button>
+        </div>
+        <div class="k2-quick-chips"></div>
+      `;
+      qb.querySelector(".js-goto-k2").addEventListener("click", () => {
+        state.detailTab = "karte2";
+        state.karteMonthFilter = monthK2[0].visit_date ? monthK2[0].visit_date.slice(0, 7) : "";
+        renderDetail();
+      });
+      const chipWrap = qb.querySelector(".k2-quick-chips");
+      for (const k of monthK2) {
+        const cb = document.createElement("button");
+        cb.type = "button";
+        const isCurK2 = state.activePdfKind === "karte2" && state.selectedKarteKey === k.doc_key;
+        cb.className = "k2-chip" + (isCurK2 ? " active" : "");
+        const seqTag = k.seq > 0 ? ` (#${k.seq})` : "";
+        cb.textContent = `${k.visit_date || "日付不明"}${seqTag}${k.page_count ? ` (${k.page_count}頁)` : ""}`;
+        cb.addEventListener("click", () => {
+          state.selectedKarteKey = k.doc_key;
+          state.activePdfKind = "karte2";
+          renderDetail();
+          renderPdf();
+          if (isMobileViewport()) switchMobilePane("panePdf");
+        });
+        chipWrap.appendChild(cb);
+      }
+      body.appendChild(qb);
+    }
+
+    function renderReceiptSingle(body, p, rec, k2) {
+      renderMonthKarte2Quickbar(body, rec, k2);
 
       // 1. 院外処方薬一覧
       const rxCard = document.createElement("div");
@@ -2740,7 +2759,7 @@
       rxCard.innerHTML = `
         <div class="section-hdr">
           <span>💊 院外処方薬一覧 — ${esc(rec.sryym)}（${rec.prescriptions.length}件）</span>
-          <button type="button" class="btn-mini" id="btnCopyRx">処方をコピー</button>
+          <button type="button" class="btn-mini js-copy-rx">処方をコピー</button>
         </div>
       `;
       if (rec.prescriptions.length) {
@@ -2762,7 +2781,7 @@
         rxCard.appendChild(pEmpty);
       }
       wireCopyButton(
-        rxCard.querySelector("#btnCopyRx"),
+        rxCard.querySelector(".js-copy-rx"),
         rec.prescriptions,
         () => `${p.pt_num} ${p.name_kanji} (${rec.sryym})\n` + rec.prescriptions.join("\n"),
         "処方をコピー",
@@ -2776,7 +2795,7 @@
       diagCard.innerHTML = `
         <div class="section-hdr">
           <span>🩺 傷病名一覧（${rec.diagnoses.length}件）</span>
-          <button type="button" class="btn-mini" id="btnCopyDiag">傷病名をコピー</button>
+          <button type="button" class="btn-mini js-copy-diag">傷病名をコピー</button>
         </div>
       `;
       if (rec.diagnoses.length) {
@@ -2798,7 +2817,7 @@
         diagCard.appendChild(dEmpty);
       }
       wireCopyButton(
-        diagCard.querySelector("#btnCopyDiag"),
+        diagCard.querySelector(".js-copy-diag"),
         rec.diagnoses,
         () => `${p.pt_num} ${p.name_kanji} (${rec.sryym}) 傷病名\n` + rec.diagnoses.join("\n"),
         "傷病名をコピー",
@@ -2812,7 +2831,7 @@
       clinCard.innerHTML = `
         <div class="section-hdr">
           <span>📋 診療・検査・指導管理料等（${rec.clinical_items.length}件）</span>
-          <button type="button" class="btn-mini" id="btnCopyClin">項目をコピー</button>
+          <button type="button" class="btn-mini js-copy-clin">項目をコピー</button>
         </div>
       `;
       const clinUl = document.createElement("ul");
@@ -2831,7 +2850,7 @@
         clinUl.appendChild(li);
       }
       wireCopyButton(
-        clinCard.querySelector("#btnCopyClin"),
+        clinCard.querySelector(".js-copy-clin"),
         rec.clinical_items,
         () => `${p.pt_num} ${p.name_kanji} (${rec.sryym}) 診療項目\n` + rec.clinical_items.join("\n"),
         "項目をコピー",
@@ -2846,13 +2865,14 @@
       const k2 = data ? (data.karte2 || []) : [];
       const mFilt = state.karteMonthFilter;
       const qFilt = normForHl(state.karteTextFilter.trim());
+      const toks = qFilt ? qFilt.split(/\s+/).filter(Boolean) : [];
       return k2.filter((k) => {
         if (mFilt && (!k.visit_date || !k.visit_date.startsWith(mFilt))) {
           return false;
         }
-        if (qFilt) {
-          const hay = normForHl(`${k.visit_date} ${k.visit_sryym} ${k.body_preview || ""}`);
-          const toks = qFilt.split(/\s+/).filter(Boolean);
+        if (toks.length) {
+          const cache = getKarte2ParsedCache(k);
+          const hay = normForHl(`${k.visit_date} ${k.visit_sryym}`) + " " + cache.normBody;
           if (!toks.every((t) => hay.includes(t))) return false;
         }
         return true;
@@ -2882,6 +2902,48 @@
       A: "A (評価・診断)",
       P: "P (計画・治療)",
     };
+
+    const K2_RE = {
+      VISIT: /^\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}[\s\u3000]+\d{1,2}:\d{2}(?::\d{2})?/,
+      SOAP_BRACKET: /^[（(【\[]([ＳＯＡＰSOAP])[）)】\]][：:]?[ \t\u3000]*(.*)$/,
+      SOAP_COLON: /^([ＳＯＡＰSOAP])[：:][ \t\u3000]*(.*)$/,
+      BILLING_START: /^[＊*]/,
+      META_HINT: /^(?:ID\s*No\.?|患者番号|経過[\s\u3000]+処置|カルテ)/i,
+      PT_LINE: /^\d{6}[\s\u3000]+\S/,
+      CIRCLED_RX: /^[\u2460-\u2473]/,
+      FOOTER_CLINIC: /^[^\d\s].{0,29}(?:医院|クリニック|診療所|病院)$/,
+    };
+
+    const K2_BILLING_RULES = [
+      { key: "eval_fee", label: "評価料・加算", re: /ベースアップ評価料|物価対応料/ },
+      { key: "rx_detail", label: "投薬・処方", re: /^[＊*]\s*(?:p\s*2\d|2[0-8])(?:\D|$)|院外処方|院内処方|内服薬?|頓服薬?|外用薬?|投薬/, matchCircledRx: true },
+      { key: "rx_fee", label: "投薬・処方箋料", re: /処方箋料|処方せん料|処方料|一般名処方|調剤料|調剤技術|外来後発|長期収載|特定疾患処方|薬剤情報提供|向精神薬/ },
+      { key: "homecare", label: "在宅医療", re: /^[＊*]\s*14(?:\D|$)|在宅|往診|訪問診療|cpap|持続陽圧|酸素療法指導|血糖自己測定/ },
+      { key: "injection", label: "注射", re: /^[＊*]\s*3[0-9](?:\D|$)|注射|点滴|静脈内|皮下|皮内|筋肉内|中心静脈|関節腔内|ワクチン|予防接種|生物学的製剤/ },
+      { key: "procedure", label: "処置", re: /^[＊*]\s*4[0-9](?:\D|$)|処置|創傷|熱傷|消炎鎮痛|ネブライザ|吸入|吸引|酸素吸入|導尿|浣腸|耳垢|鼻処置|咽頭|点眼|湿布|ギプス|抜糸|切開|穿刺|洗浄|包帯|留置カテーテル|軟膏|睫毛抜去/ },
+      { key: "surgery", label: "手術・麻酔", re: /^[＊*]\s*5[0-9](?:\D|$)|手術|麻酔|縫合|摘出|切除|焼灼|止血|輸血|生検/ },
+      { key: "lab", label: "検査", re: /^[＊*]\s*6[0-9](?:\D|$)|検査|採血|静脈血|末梢血|生化学|免疫学|微生物|細菌|尿一般|尿沈渣|便潜血|心電図|ホルター|呼吸機能|スパイロ|超音波|エコー|内視鏡|胃カメラ|迅速|抗原|pcr|インフルエンザ|判断料|検体|生体|hba1c|グルコース|血糖|聴力|視力|眼底|abi|骨密度|負荷試験|病理/ },
+      { key: "imaging", label: "画像診断", re: /^[＊*]\s*7[0-9](?:\D|$)|画像|レントゲン|x線|単純撮影|デジタル映像|電子画像|撮影料|診断料|ct|mri|マンモ|透視|造影/ },
+      { key: "management", label: "医学管理・指導", re: /^[＊*]\s*13(?:\D|$)|管理料|指導料|指導管理|診療情報提供|特定疾患療養|生活習慣病|地域包括診療料|ニコチン|喘息治療|療養計画|機能強化|情報通信機器|連携指導/ },
+      { key: "consult", label: "初診・再診", re: /^[＊*]\s*1[12](?:\D|$)|初診|再診|外来診療料|電話等再診|オンライン診療|時間外対応|夜間・早朝|休日加算|深夜加算|外来感染対策|連携強化加算|電子的診療情報|医療情報取得|医療dx|明細書発行|地域包括診療加算/ },
+      { key: "other_section", label: "リハビリ・その他", re: /^[＊*]\s*8[0-9](?:\D|$)|リハビリ|運動器|脳血管|精神|通院・在宅精神|診断書|文書料|自費|その他/ },
+    ];
+
+    function getKarte2ParsedCache(k) {
+      const raw = k && k.body_preview ? k.body_preview : "";
+      if (k && k._cachedRaw === raw) {
+        return k._cacheObj;
+      }
+      const blocks = raw ? parseKarte2Document(raw) : null;
+      const collapsedPreview = blocks ? extractKarte2CollapsedPreview(blocks, raw) : null;
+      const normBody = raw ? normForHl(raw) : "";
+      const cacheObj = { blocks, collapsedPreview, normBody };
+      if (k) {
+        k._cachedRaw = raw;
+        k._cacheObj = cacheObj;
+      }
+      return cacheObj;
+    }
 
     function normalizeKarte2RawLines(rawText) {
       let s = String(rawText ?? "").replace(/\r\n?/g, "\n");
@@ -2921,43 +2983,12 @@
     function classifyBillingSection(headLine, subLines) {
       const norm = String(headLine ?? "").normalize("NFKC").toLowerCase();
       const subs = Array.isArray(subLines) ? subLines : [];
-      const hasCircledRx = subs.some((l) => /^[\u2460-\u2473]/.test(String(l).trimStart()));
+      const hasCircledRx = subs.some((l) => K2_RE.CIRCLED_RX.test(String(l).trimStart()));
 
-      if (/ベースアップ評価料|物価対応料/.test(norm)) {
-        return { key: "eval_fee", label: "評価料・加算" };
-      }
-      if (/^[＊*]\s*(?:p\s*2\d|2[0-8])(?:\D|$)/.test(norm) || hasCircledRx || /院外処方|院内処方|内服薬?|頓服薬?|外用薬?|投薬/.test(norm)) {
-        return { key: "rx_detail", label: "投薬・処方" };
-      }
-      if (/処方箋料|処方せん料|処方料|一般名処方|調剤料|調剤技術|外来後発|長期収載|特定疾患処方|薬剤情報提供|向精神薬/.test(norm)) {
-        return { key: "rx_fee", label: "投薬・処方箋料" };
-      }
-      if (/^[＊*]\s*14(?:\D|$)/.test(norm) || /在宅|往診|訪問診療|cpap|持続陽圧|酸素療法指導|血糖自己測定/.test(norm)) {
-        return { key: "homecare", label: "在宅医療" };
-      }
-      if (/^[＊*]\s*3[0-9](?:\D|$)/.test(norm) || /注射|点滴|静脈内|皮下|皮内|筋肉内|中心静脈|関節腔内|ワクチン|予防接種|生物学的製剤/.test(norm)) {
-        return { key: "injection", label: "注射" };
-      }
-      if (/^[＊*]\s*4[0-9](?:\D|$)/.test(norm) || /処置|創傷|熱傷|消炎鎮痛|ネブライザ|吸入|吸引|酸素吸入|導尿|浣腸|耳垢|鼻処置|咽頭|点眼|湿布|ギプス|抜糸|切開|穿刺|洗浄|包帯|留置カテーテル|軟膏|睫毛抜去/.test(norm)) {
-        return { key: "procedure", label: "処置" };
-      }
-      if (/^[＊*]\s*5[0-9](?:\D|$)/.test(norm) || /手術|麻酔|縫合|摘出|切除|焼灼|止血|輸血|生検/.test(norm)) {
-        return { key: "surgery", label: "手術・麻酔" };
-      }
-      if (/^[＊*]\s*6[0-9](?:\D|$)/.test(norm) || /検査|採血|静脈血|末梢血|生化学|免疫学|微生物|細菌|尿一般|尿沈渣|便潜血|心電図|ホルター|呼吸機能|スパイロ|超音波|エコー|内視鏡|胃カメラ|迅速|抗原|pcr|インフルエンザ|判断料|検体|生体|hba1c|グルコース|血糖|聴力|視力|眼底|abi|骨密度|負荷試験|病理/.test(norm)) {
-        return { key: "lab", label: "検査" };
-      }
-      if (/^[＊*]\s*7[0-9](?:\D|$)/.test(norm) || /画像|レントゲン|x線|単純撮影|デジタル映像|電子画像|撮影料|診断料|ct|mri|マンモ|透視|造影/.test(norm)) {
-        return { key: "imaging", label: "画像診断" };
-      }
-      if (/^[＊*]\s*13(?:\D|$)/.test(norm) || /管理料|指導料|指導管理|診療情報提供|特定疾患療養|生活習慣病|地域包括診療料|ニコチン|喘息治療|療養計画|機能強化|情報通信機器|連携指導/.test(norm)) {
-        return { key: "management", label: "医学管理・指導" };
-      }
-      if (/^[＊*]\s*1[12](?:\D|$)/.test(norm) || /初診|再診|外来診療料|電話等再診|オンライン診療|時間外対応|夜間・早朝|休日加算|深夜加算|外来感染対策|連携強化加算|電子的診療情報|医療情報取得|医療dx|明細書発行|地域包括診療加算/.test(norm)) {
-        return { key: "consult", label: "初診・再診" };
-      }
-      if (/^[＊*]\s*8[0-9](?:\D|$)/.test(norm) || /リハビリ|運動器|脳血管|精神|通院・在宅精神|診断書|文書料|自費|その他/.test(norm)) {
-        return { key: "other_section", label: "リハビリ・その他" };
+      for (const rule of K2_BILLING_RULES) {
+        if ((rule.matchCircledRx && hasCircledRx) || rule.re.test(norm)) {
+          return { key: rule.key, label: rule.label };
+        }
       }
       return { key: "other_billing", label: "その他算定・オーダー" };
     }
@@ -2974,27 +3005,20 @@
       const lines = normalizeKarte2RawLines(rawText);
       if (!lines.length) return [];
 
-      const VISIT_RE = /^\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}[\s\u3000]+\d{1,2}:\d{2}(?::\d{2})?/;
-      const SOAP_BRACKET_RE = /^[（(【\[]([ＳＯＡＰSOAP])[）)】\]][：:]?[ \t\u3000]*(.*)$/;
-      const SOAP_COLON_RE = /^([ＳＯＡＰSOAP])[：:][ \t\u3000]*(.*)$/;
-      const BILLING_START_RE = /^[＊*]/;
-      const META_HINT_RE = /^(?:ID\s*No\.?|患者番号|経過[\s\u3000]+処置|カルテ)/i;
-      const PT_LINE_RE = /^\d{6}[\s\u3000]+\S/;
-
       const hasStructured = lines.some(
-        (l) => VISIT_RE.test(l) || SOAP_BRACKET_RE.test(l) || SOAP_COLON_RE.test(l) || BILLING_START_RE.test(l)
+        (l) => K2_RE.VISIT.test(l) || K2_RE.SOAP_BRACKET.test(l) || K2_RE.SOAP_COLON.test(l) || K2_RE.BILLING_START.test(l)
       );
-      const firstVisitIdx = lines.findIndex((l) => VISIT_RE.test(l));
+      const firstVisitIdx = lines.findIndex((l) => K2_RE.VISIT.test(l));
 
       let footerLine = "";
       if (hasStructured && lines.length >= 2) {
         const last = lines[lines.length - 1];
         if (
           !/^[＊*・\u2460-\u2473（(【\[]/.test(last) &&
-          !VISIT_RE.test(last) &&
-          !SOAP_BRACKET_RE.test(last) &&
-          !SOAP_COLON_RE.test(last) &&
-          /^[^\d\s].{0,29}(?:医院|クリニック|診療所|病院)$/.test(last)
+          !K2_RE.VISIT.test(last) &&
+          !K2_RE.SOAP_BRACKET.test(last) &&
+          !K2_RE.SOAP_COLON.test(last) &&
+          K2_RE.FOOTER_CLINIC.test(last)
         ) {
           footerLine = lines.pop();
         }
@@ -3044,14 +3068,14 @@
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
 
-        if (VISIT_RE.test(line)) {
+        if (K2_RE.VISIT.test(line)) {
           resetContainers();
           seenBody = true;
           blocks.push({ type: "visit", line });
           continue;
         }
 
-        const soapMatch = line.match(SOAP_BRACKET_RE) || line.match(SOAP_COLON_RE);
+        const soapMatch = line.match(K2_RE.SOAP_BRACKET) || line.match(K2_RE.SOAP_COLON);
         if (soapMatch) {
           flushBillingRun();
           curPlainBlock = null;
@@ -3068,7 +3092,7 @@
           continue;
         }
 
-        if (BILLING_START_RE.test(line)) {
+        if (K2_RE.BILLING_START.test(line)) {
           curSoapGroup = null;
           curSoapItem = null;
           curPlainBlock = null;
@@ -3092,7 +3116,7 @@
 
         const isPreVisitMeta = !seenBody && (
           (firstVisitIdx > 0 && firstVisitIdx <= 6 && i < firstVisitIdx) ||
-          (hasStructured && (META_HINT_RE.test(line) || PT_LINE_RE.test(line)))
+          (hasStructured && (K2_RE.META_HINT.test(line) || K2_RE.PT_LINE.test(line)))
         );
         if (isPreVisitMeta) {
           curPlainBlock = null;
@@ -3148,7 +3172,7 @@
               const rxRows = [`<div class="k2-rx-code">${highlightText(entry.head, hlQuery)}</div>`];
               let inDrug = false;
               for (const sub of entry.subs) {
-                if (/^[\u2460-\u2473]/.test(sub)) {
+                if (K2_RE.CIRCLED_RX.test(sub)) {
                   inDrug = true;
                   rxRows.push(`<div class="k2-rx-drug">${highlightText(sub, hlQuery)}</div>`);
                 } else if (isRxDosageLine(sub)) {
@@ -3276,8 +3300,8 @@
         ? `<div class="k2-s-preview">${linesHtml}</div>`
         : `<span class="k2-soap-empty-label">（記載なし）</span>`;
       return `
-        <div class="k2-soap-row">
-          <span class="k2-soap-badge" style="background:#64748b; width:auto; padding:0 5px; font-size:10.5px;">${esc(preview.label || "本文")}</span>
+        <div class="k2-soap-row is-fallback">
+          <span class="k2-soap-badge is-fallback" title="${esc(preview.label || "本文")}">${esc(preview.label || "本文")}</span>
           <div class="k2-soap-content">${bodyHtml}</div>
         </div>
       `;
@@ -3308,7 +3332,7 @@
           for (const entry of blk.entries) {
             lines.push(entry.head);
             for (const sub of entry.subs) {
-              if (blk.key === "rx_detail" && /^[\u2460-\u2473]/.test(sub)) {
+              if (blk.key === "rx_detail" && K2_RE.CIRCLED_RX.test(sub)) {
                 lines.push(sub);
               } else {
                 lines.push(`  ${sub}`);
@@ -3403,7 +3427,8 @@
           : "";
 
         const bodyRaw = k.body_preview || "";
-        const hasSearchHit = hlNormToks.length > 0 && hlNormToks.some((t) => normForHl(bodyRaw).includes(t));
+        const cache = getKarte2ParsedCache(k);
+        const hasSearchHit = hlNormToks.length > 0 && hlNormToks.some((t) => cache.normBody.includes(t));
         const isExpanded = state.expandedKarteKeys.has(k.doc_key) || (hasSearchHit && !state.collapsedKarteKeys.has(k.doc_key));
 
         card.innerHTML = `
@@ -3435,8 +3460,8 @@
         });
 
         const expBtn = card.querySelector(".js-k2-expand");
-        const parsedBlocks = bodyRaw ? parseKarte2Document(bodyRaw) : null;
-        const collapsedPreview = parsedBlocks ? extractKarte2CollapsedPreview(parsedBlocks, bodyRaw) : null;
+        const parsedBlocks = cache.blocks;
+        const collapsedPreview = cache.collapsedPreview;
         const bodyEl = document.createElement("div");
 
         const renderCardBody = (expanded) => {
@@ -3734,7 +3759,13 @@
           ? Math.min(state.results.length - 1, idx + 1)
           : Math.max(0, idx - 1);
         const next = state.results[nextIdx >= 0 ? nextIdx : 0];
-        if (next) selectPatient(next.pt_num, next.focus_sryym);
+        if (next) {
+          selectPatient(next.pt_num, next.focus_sryym);
+          const activeCard = patientList.querySelector(".patient-card.active");
+          if (activeCard && typeof activeCard.scrollIntoView === "function") {
+            activeCard.scrollIntoView({ block: "nearest" });
+          }
+        }
       } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
         if (state.detailTab === "karte2") {
           const list = getFilteredKarte2List();

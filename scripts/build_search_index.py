@@ -130,7 +130,10 @@ def wareki_to_iso(birth_raw: str) -> str:
     year = base + int(m.group(2))
     month = int(m.group(3))
     day = int(m.group(4))
-    return f"{year:04d}-{month:02d}-{day:02d}"
+    try:
+        return datetime.date(year, month, day).isoformat()
+    except ValueError:
+        return ""
 
 
 def normalize_for_search(text: str, strip_spaces: bool = False) -> str:
@@ -361,6 +364,12 @@ def init_schema(conn: sqlite3.Connection):
             conn.execute(f"ALTER TABLE patients ADD COLUMN {col_name} {col_def}")
 
 
+def _flush_fts_batch(conn: sqlite3.Connection, sql: str, batch: list):
+    if batch:
+        conn.executemany(sql, batch)
+        batch.clear()
+
+
 def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
     """receipts と karte2_docs から patients 集約テーブルおよび FTS5 全文検索インデックスを再生成する。"""
     conn.execute("DELETE FROM patients")
@@ -536,6 +545,12 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
         """
     )
 
+    receipts_fts_sql = """
+        INSERT INTO receipts_fts (
+            rowid, pt_num, sryym, name_norm, birth_norm,
+            diagnoses_norm, prescriptions_norm, clinical_norm
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """
     fts_batch = []
     for r in conn.execute(
         """
@@ -563,27 +578,9 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
             normalize_for_search(clin_text),
         ))
         if len(fts_batch) >= FTS_BATCH_SIZE:
-            conn.executemany(
-                """
-                INSERT INTO receipts_fts (
-                    rowid, pt_num, sryym, name_norm, birth_norm,
-                    diagnoses_norm, prescriptions_norm, clinical_norm
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                fts_batch,
-            )
-            fts_batch.clear()
+            _flush_fts_batch(conn, receipts_fts_sql, fts_batch)
 
-    if fts_batch:
-        conn.executemany(
-            """
-            INSERT INTO receipts_fts (
-                rowid, pt_num, sryym, name_norm, birth_norm,
-                diagnoses_norm, prescriptions_norm, clinical_norm
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            fts_batch,
-        )
+    _flush_fts_batch(conn, receipts_fts_sql, fts_batch)
 
     # カルテ2号用紙 FTS5 トライグラムテーブルを再生成 (karte2_docs.rowid と 1:1 対応)
     conn.execute("DROP TABLE IF EXISTS karte2_fts")
@@ -600,6 +597,11 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
         """
     )
 
+    karte2_fts_sql = """
+        INSERT INTO karte2_fts (
+            rowid, pt_num, visit_date, visit_sryym, name_norm, body_norm
+        ) VALUES (?, ?, ?, ?, ?, ?)
+    """
     k_fts_batch = []
     for r in conn.execute(
         """
@@ -630,25 +632,9 @@ def rebuild_derived_tables(conn: sqlite3.Connection, out_root: str):
             normalize_for_search(body_text),
         ))
         if len(k_fts_batch) >= FTS_BATCH_SIZE:
-            conn.executemany(
-                """
-                INSERT INTO karte2_fts (
-                    rowid, pt_num, visit_date, visit_sryym, name_norm, body_norm
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                k_fts_batch,
-            )
-            k_fts_batch.clear()
+            _flush_fts_batch(conn, karte2_fts_sql, k_fts_batch)
 
-    if k_fts_batch:
-        conn.executemany(
-            """
-            INSERT INTO karte2_fts (
-                rowid, pt_num, visit_date, visit_sryym, name_norm, body_norm
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            k_fts_batch,
-        )
+    _flush_fts_batch(conn, karte2_fts_sql, k_fts_batch)
 
     now_iso = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     total_files = conn.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
@@ -685,238 +671,239 @@ def build_index(out_root: str, db_path: str, rebuild: bool = False, workers: int
         raise RuntimeError(f"No month folders (R*.*) found under {out_root}")
 
     conn = sqlite3.connect(db_path, timeout=30.0)
-    init_schema(conn)
+    try:
+        init_schema(conn)
 
-    if rebuild:
-        existing_months = {}
-        existing_karte = {}
-    else:
-        existing_months = {
-            row[0]: (row[1], row[2], row[3])
-            for row in conn.execute("SELECT sryym, file_count, total_bytes, max_mtime FROM month_stats")
-        }
-
-    disk_scans = {}
-    to_extract = []
-    for m in months:
-        mdir = os.path.join(out_root, m)
-        fc, tb, mm, fmeta = scan_month_dir(mdir)
-        disk_scans[m] = (fc, tb, mm, fmeta)
-        prev = existing_months.get(m)
-        if rebuild or prev is None or prev[0] != fc or prev[1] != tb or abs(prev[2] - mm) > 1e-3:
-            to_extract.append((pdf_tool, m, mdir))
-
-    removed_months = [m for m in existing_months if m not in disk_scans]
-
-    # カルテ2号用紙の差分検出
-    disk_karte = scan_karte2_dir(karte_root)
-    if rebuild:
-        existing_karte = {}
-    else:
-        existing_karte = {
-            (row[0], row[1]): (row[2], row[3])
-            for row in conn.execute("SELECT pt_num, doc_key, bytes, mtime FROM karte2_docs")
-        }
-    karte_to_remove = [k for k in existing_karte if k not in disk_karte]
-    karte_to_extract = []
-    for k, meta in disk_karte.items():
-        prev_k = existing_karte.get(k)
-        if rebuild or prev_k is None or prev_k[0] != meta["bytes"] or abs(prev_k[1] - meta["mtime"]) > 1e-3:
-            karte_to_extract.append(meta)
-
-    if not to_extract and not removed_months and not karte_to_extract and not karte_to_remove:
-        stats = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-        conn.close()
-        elapsed = time.time() - t0
-        print(
-            f"[Index] Up-to-date ({len(months)} months, {stats.get('total_files', '?')} receipts, "
-            f"{stats.get('total_karte_files', '0')} karte2 docs) in {elapsed:.2f}s"
-        )
-        return {"changed": False, "elapsed": elapsed, "stats": stats}
-
-    print(
-        f"[Index] Receipts: extract={len(to_extract)} month(s), removed={len(removed_months)}; "
-        f"Karte2: extract={len(karte_to_extract)} file(s), removed={len(karte_to_remove)}..."
-    )
-    extracted = {}
-    if to_extract:
-        max_w = min(workers, len(to_extract))
-        with concurrent.futures.ProcessPoolExecutor(max_workers=max_w) as ex:
-            for sryym, records in ex.map(extract_month_worker, to_extract):
-                extracted[sryym] = records
-                print(f"  -> {sryym}: {len(records)} files extracted")
-
-    karte_extracted = {}  # full_path -> (page_count, body_text, error)
-    karte_error_count = 0
-    if karte_to_extract:
-        all_paths = [m["full_path"] for m in karte_to_extract]
-        max_w = min(max(1, workers), len(all_paths))
-        chunk_size = max(1, (len(all_paths) + max_w - 1) // max_w)
-        tasks = [(pdf_tool, all_paths[i:i + chunk_size]) for i in range(0, len(all_paths), chunk_size)]
-        with concurrent.futures.ProcessPoolExecutor(max_workers=len(tasks)) as ex:
-            done_cnt = 0
-            for batch_res in ex.map(extract_karte_batch_worker, tasks):
-                for rec in batch_res:
-                    is_err = bool(rec.get("error"))
-                    if is_err:
-                        karte_error_count += 1
-                    karte_extracted[rec["path"]] = (
-                        int(rec.get("pageCount", 0)),
-                        rec.get("text", "") or "",
-                        is_err,
-                    )
-                    done_cnt += 1
-        print(f"  -> Karte2 extracted: {len(karte_extracted)} files (errors={karte_error_count})")
-
-    now_iso = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-    missing_names = []
-    missing_births = []
-    non_tenken = []
-
-    with conn:
         if rebuild:
-            conn.execute("DELETE FROM receipts")
-            conn.execute("DELETE FROM month_stats")
-            conn.execute("DELETE FROM karte2_docs")
+            existing_months = {}
+            existing_karte = {}
+        else:
+            existing_months = {
+                row[0]: (row[1], row[2], row[3])
+                for row in conn.execute("SELECT sryym, file_count, total_bytes, max_mtime FROM month_stats")
+            }
 
-        for rm in removed_months:
-            conn.execute("DELETE FROM receipts WHERE sryym = ?", (rm,))
-            conn.execute("DELETE FROM month_stats WHERE sryym = ?", (rm,))
+        disk_scans = {}
+        to_extract = []
+        for m in months:
+            mdir = os.path.join(out_root, m)
+            fc, tb, mm, fmeta = scan_month_dir(mdir)
+            disk_scans[m] = (fc, tb, mm, fmeta)
+            prev = existing_months.get(m)
+            if rebuild or prev is None or prev[0] != fc or prev[1] != tb or abs(prev[2] - mm) > 1e-3:
+                to_extract.append((pdf_tool, m, mdir))
 
-        for m, records in extracted.items():
-            fc, tb, mm, fmeta = disk_scans[m]
-            sryym_sort = parse_sryym_sort(m)
-            conn.execute("DELETE FROM receipts WHERE sryym = ?", (m,))
+        removed_months = [m for m in existing_months if m not in disk_scans]
 
-            receipt_rows = []
-            tot_pages = 0
-            rx_cnt = 0
-            tenken_cnt = 0
+        # カルテ2号用紙の差分検出
+        disk_karte = scan_karte2_dir(karte_root)
+        if rebuild:
+            existing_karte = {}
+        else:
+            existing_karte = {
+                (row[0], row[1]): (row[2], row[3])
+                for row in conn.execute("SELECT pt_num, doc_key, bytes, mtime FROM karte2_docs")
+            }
+        karte_to_remove = [k for k in existing_karte if k not in disk_karte]
+        karte_to_extract = []
+        for k, meta in disk_karte.items():
+            prev_k = existing_karte.get(k)
+            if rebuild or prev_k is None or prev_k[0] != meta["bytes"] or abs(prev_k[1] - meta["mtime"]) > 1e-3:
+                karte_to_extract.append(meta)
 
-            for rec in records:
-                fn = rec["filename"]
-                pt_num = rec["ptNum"]
-                pc = int(rec["pageCount"])
-                tenken = 1 if rec.get("tenken") else 0
-                has_rx = 1 if rec.get("zeroCross") else 0
-                name_kanji = rec.get("nameKanji", "").strip()
-                name_kana = rec.get("nameKana", "").strip()
-                birth_raw = rec.get("birthRaw", "").strip()
-                birth_iso = wareki_to_iso(birth_raw)
-                sex = rec.get("sex", "").strip()
-                diags = rec.get("diagnoses", [])
-                rxs = rec.get("prescriptions", [])
-                clins = rec.get("clinicalItems", [])
-
-                if not name_kanji:
-                    missing_names.append(f"{m}/{fn}")
-                if not birth_raw:
-                    missing_births.append(f"{m}/{fn}")
-                if not tenken:
-                    non_tenken.append(f"{m}/{fn}")
-
-                tot_pages += pc
-                if has_rx:
-                    rx_cnt += 1
-                if tenken:
-                    tenken_cnt += 1
-
-                name_search = " ".join(filter(None, [
-                    normalize_for_search(name_kanji, strip_spaces=True),
-                    normalize_for_search(name_kana, strip_spaces=True),
-                    format_pt_token(pt_num),
-                    birth_iso,
-                ]))
-                f_size, f_mtime = fmeta.get(fn, (0, 0.0))
-
-                receipt_rows.append((
-                    m,
-                    sryym_sort,
-                    pt_num,
-                    fn,
-                    f"{m}/{fn}",
-                    pc,
-                    f_size,
-                    f_mtime,
-                    tenken,
-                    has_rx,
-                    name_kanji,
-                    name_kana,
-                    name_search,
-                    birth_raw,
-                    birth_iso,
-                    sex,
-                    json.dumps(diags, ensure_ascii=False),
-                    json.dumps(rxs, ensure_ascii=False),
-                    json.dumps(clins, ensure_ascii=False),
-                    "\n".join(diags),
-                    "\n".join(rxs),
-                    "\n".join(clins),
-                ))
-
-            conn.executemany(
-                """
-                INSERT INTO receipts (
-                    sryym, sryym_sort, pt_num, filename, rel_path,
-                    page_count, bytes, mtime, tenken, has_rx,
-                    name_kanji, name_kana, name_search, birth_raw, birth_iso, sex,
-                    diagnoses_json, prescriptions_json, clinical_json,
-                    diagnoses_text, prescriptions_text, clinical_text
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                receipt_rows,
+        if not to_extract and not removed_months and not karte_to_extract and not karte_to_remove:
+            stats = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            elapsed = time.time() - t0
+            print(
+                f"[Index] Up-to-date ({len(months)} months, {stats.get('total_files', '?')} receipts, "
+                f"{stats.get('total_karte_files', '0')} karte2 docs) in {elapsed:.2f}s"
             )
+            return {"changed": False, "elapsed": elapsed, "stats": stats}
 
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO month_stats (
-                    sryym, sryym_sort, file_count, total_pages, total_bytes,
-                    max_mtime, rx_count, tenken_count, indexed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (m, sryym_sort, fc, tot_pages, tb, mm, rx_cnt, tenken_cnt, now_iso),
-            )
+        print(
+            f"[Index] Receipts: extract={len(to_extract)} month(s), removed={len(removed_months)}; "
+            f"Karte2: extract={len(karte_to_extract)} file(s), removed={len(karte_to_remove)}..."
+        )
+        extracted = {}
+        if to_extract:
+            max_w = min(workers, len(to_extract))
+            with concurrent.futures.ProcessPoolExecutor(max_workers=max_w) as ex:
+                for sryym, records in ex.map(extract_month_worker, to_extract):
+                    extracted[sryym] = records
+                    print(f"  -> {sryym}: {len(records)} files extracted")
 
-        if karte_to_remove:
-            conn.executemany(
-                "DELETE FROM karte2_docs WHERE pt_num = ? AND doc_key = ?",
-                karte_to_remove,
-            )
-
+        karte_extracted = {}  # full_path -> (page_count, body_text, error)
+        karte_error_count = 0
         if karte_to_extract:
-            k_rows_ins = []
-            for meta in karte_to_extract:
-                pc, body_text, _ = karte_extracted.get(meta["full_path"], (0, "", True))
-                k_rows_ins.append((
-                    meta["pt_num"],
-                    meta["doc_key"],
-                    meta["visit_date"],
-                    meta["visit_sryym"],
-                    meta["visit_sort"],
-                    meta["seq"],
-                    meta["filename"],
-                    meta["rel_path"],
-                    pc,
-                    meta["bytes"],
-                    meta["mtime"],
-                    meta["name_from_file"],
-                    body_text,
-                ))
-            conn.executemany(
-                """
-                INSERT OR REPLACE INTO karte2_docs (
-                    pt_num, doc_key, visit_date, visit_sryym, visit_sort, seq,
-                    filename, rel_path, page_count, bytes, mtime, name_from_file, body_text
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                k_rows_ins,
-            )
+            all_paths = [m["full_path"] for m in karte_to_extract]
+            max_w = min(max(1, workers), len(all_paths))
+            chunk_size = max(1, (len(all_paths) + max_w - 1) // max_w)
+            tasks = [(pdf_tool, all_paths[i:i + chunk_size]) for i in range(0, len(all_paths), chunk_size)]
+            with concurrent.futures.ProcessPoolExecutor(max_workers=len(tasks)) as ex:
+                done_cnt = 0
+                for batch_res in ex.map(extract_karte_batch_worker, tasks):
+                    for rec in batch_res:
+                        is_err = bool(rec.get("error"))
+                        if is_err:
+                            karte_error_count += 1
+                        karte_extracted[rec["path"]] = (
+                            int(rec.get("pageCount", 0)),
+                            rec.get("text", "") or "",
+                            is_err,
+                        )
+                        done_cnt += 1
+            print(f"  -> Karte2 extracted: {len(karte_extracted)} files (errors={karte_error_count})")
 
-        print("[Index] Building patients summary & FTS5 trigram index...")
-        rebuild_derived_tables(conn, out_root)
+        now_iso = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        missing_names = []
+        missing_births = []
+        non_tenken = []
 
-    stats = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-    conn.close()
+        with conn:
+            if rebuild:
+                conn.execute("DELETE FROM receipts")
+                conn.execute("DELETE FROM month_stats")
+                conn.execute("DELETE FROM karte2_docs")
+
+            for rm in removed_months:
+                conn.execute("DELETE FROM receipts WHERE sryym = ?", (rm,))
+                conn.execute("DELETE FROM month_stats WHERE sryym = ?", (rm,))
+
+            for m, records in extracted.items():
+                fc, tb, mm, fmeta = disk_scans[m]
+                sryym_sort = parse_sryym_sort(m)
+                conn.execute("DELETE FROM receipts WHERE sryym = ?", (m,))
+
+                receipt_rows = []
+                tot_pages = 0
+                rx_cnt = 0
+                tenken_cnt = 0
+
+                for rec in records:
+                    fn = rec["filename"]
+                    pt_num = rec["ptNum"]
+                    pc = int(rec["pageCount"])
+                    tenken = 1 if rec.get("tenken") else 0
+                    has_rx = 1 if rec.get("zeroCross") else 0
+                    name_kanji = rec.get("nameKanji", "").strip()
+                    name_kana = rec.get("nameKana", "").strip()
+                    birth_raw = rec.get("birthRaw", "").strip()
+                    birth_iso = wareki_to_iso(birth_raw)
+                    sex = rec.get("sex", "").strip()
+                    diags = rec.get("diagnoses", [])
+                    rxs = rec.get("prescriptions", [])
+                    clins = rec.get("clinicalItems", [])
+
+                    if not name_kanji:
+                        missing_names.append(f"{m}/{fn}")
+                    if not birth_raw:
+                        missing_births.append(f"{m}/{fn}")
+                    if not tenken:
+                        non_tenken.append(f"{m}/{fn}")
+
+                    tot_pages += pc
+                    if has_rx:
+                        rx_cnt += 1
+                    if tenken:
+                        tenken_cnt += 1
+
+                    name_search = " ".join(filter(None, [
+                        normalize_for_search(name_kanji, strip_spaces=True),
+                        normalize_for_search(name_kana, strip_spaces=True),
+                        format_pt_token(pt_num),
+                        birth_iso,
+                    ]))
+                    f_size, f_mtime = fmeta.get(fn, (0, 0.0))
+
+                    receipt_rows.append((
+                        m,
+                        sryym_sort,
+                        pt_num,
+                        fn,
+                        f"{m}/{fn}",
+                        pc,
+                        f_size,
+                        f_mtime,
+                        tenken,
+                        has_rx,
+                        name_kanji,
+                        name_kana,
+                        name_search,
+                        birth_raw,
+                        birth_iso,
+                        sex,
+                        json.dumps(diags, ensure_ascii=False),
+                        json.dumps(rxs, ensure_ascii=False),
+                        json.dumps(clins, ensure_ascii=False),
+                        "\n".join(diags),
+                        "\n".join(rxs),
+                        "\n".join(clins),
+                    ))
+
+                conn.executemany(
+                    """
+                    INSERT INTO receipts (
+                        sryym, sryym_sort, pt_num, filename, rel_path,
+                        page_count, bytes, mtime, tenken, has_rx,
+                        name_kanji, name_kana, name_search, birth_raw, birth_iso, sex,
+                        diagnoses_json, prescriptions_json, clinical_json,
+                        diagnoses_text, prescriptions_text, clinical_text
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    receipt_rows,
+                )
+
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO month_stats (
+                        sryym, sryym_sort, file_count, total_pages, total_bytes,
+                        max_mtime, rx_count, tenken_count, indexed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (m, sryym_sort, fc, tot_pages, tb, mm, rx_cnt, tenken_cnt, now_iso),
+                )
+
+            if karte_to_remove:
+                conn.executemany(
+                    "DELETE FROM karte2_docs WHERE pt_num = ? AND doc_key = ?",
+                    karte_to_remove,
+                )
+
+            if karte_to_extract:
+                k_rows_ins = []
+                for meta in karte_to_extract:
+                    pc, body_text, _ = karte_extracted.get(meta["full_path"], (0, "", True))
+                    k_rows_ins.append((
+                        meta["pt_num"],
+                        meta["doc_key"],
+                        meta["visit_date"],
+                        meta["visit_sryym"],
+                        meta["visit_sort"],
+                        meta["seq"],
+                        meta["filename"],
+                        meta["rel_path"],
+                        pc,
+                        meta["bytes"],
+                        meta["mtime"],
+                        meta["name_from_file"],
+                        body_text,
+                    ))
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO karte2_docs (
+                        pt_num, doc_key, visit_date, visit_sryym, visit_sort, seq,
+                        filename, rel_path, page_count, bytes, mtime, name_from_file, body_text
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    k_rows_ins,
+                )
+
+            print("[Index] Building patients summary & FTS5 trigram index...")
+            rebuild_derived_tables(conn, out_root)
+
+        stats = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+    finally:
+        conn.close()
     elapsed = time.time() - t0
     print("=" * 60)
     print(f"INDEX COMPLETED in {elapsed:.2f}s -> {db_path}")
